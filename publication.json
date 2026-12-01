@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T07:01:01.756518+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-11-28T15:43:01.695168+00:00",
+    "coverArtUpdatedAt": "2026-12-01T19:49:04.974867+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-11-28T15:43:01.684652+00:00",
+      "deployedAt": "2026-12-01T19:49:04.962401+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.53.0",
+      "engineVersion": "1.55.0",
       "deployWarning": null
     },
     "description": "Drive over rolling hills, balance your vehicle in the air, and reach the finish before your fuel runs out.",
@@ -36,19 +36,19 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-11-28T15:43:01.980Z",
-  "sourceCommit": "eab1ed26d0d483a048ddb0be4369f0cdf5d9035d",
-  "bytesReceived": 2109677,
-  "archiveSha256": "55b58e60d7ed9ffaa21f3a5a96401450a3f5653fe4feeb704edc84563fb7c8e5",
+  "publishedAt": "2026-12-01T19:49:05.428Z",
+  "sourceCommit": "573ab0bcfcbdaedc5b959b6912081701cc8fc05b",
+  "bytesReceived": 2109579,
+  "archiveSha256": "dc40c81d3030e5c28e1506f94468ef3a116953c1a903699e5fb739b513ed2bb8",
   "indexSha256": "c325c8c26b1333c02dfa36b41904474b21f36181239df0cc0abd739460d0d6fc",
   "result": {
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 2109677,
+    "bytesReceived": 2109579,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.53.0",
+    "engineVersion": "1.55.0",
     "deployWarning": null
   },
   "liveVerification": {
