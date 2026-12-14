@@ -1,0 +1,5 @@
+until 300 Hillwheel
+frames 30
+click Daily
+frames 40
+save c1-daily

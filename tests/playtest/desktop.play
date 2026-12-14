@@ -1,0 +1,38 @@
+# Competitive desktop player, 1440×900. Skips the lesson and attacks Sprinter.
+# viewport 1440x900@1
+until 300 Hillwheel
+frames 40
+save 01-title
+click Challenge.
+until 120 Sprinter
+frames 20
+save 02-challenges
+click =Sprinter — Short course, tight clock. Beat the timeout.
+until 250 m to the flag
+frames 40
+save 03-start
+hold KeyW
+frames 200
+save 04-climb
+hold ArrowRight
+frames 24
+release ArrowRight
+frames 160
+save 05-tilt
+hold ArrowLeft
+frames 18
+release ArrowLeft
+frames 220
+save 06-mid
+frames 70
+save 07-late
+repeat 2200 until Total
+  frames 40
+end
+release KeyW
+frames 30
+save 08-results
+click =Quit to title
+until 180 Hillwheel
+frames 20
+save 09-title-again

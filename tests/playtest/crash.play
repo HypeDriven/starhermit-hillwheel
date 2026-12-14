@@ -1,0 +1,23 @@
+until 300 Hillwheel
+frames 40
+click Learn. Five short lessons
+until 60 Mind your pitch
+frames 10
+click =Mind your pitch
+until 120 TILT
+save c1-lesson3
+hold KeyW
+frames 200
+save c2-air
+until 1200 Run over
+release KeyW
+frames 20
+save c3-crashed
+click =Try again
+until 120 m to the flag
+frames 60
+save c4-retry
+hold KeyW
+frames 200
+save c5-retry-go
+release KeyW

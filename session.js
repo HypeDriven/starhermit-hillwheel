@@ -37,7 +37,8 @@ export class Session {
 		const res = rules.applyCommand(this.state, cmd);
 		if (res.ok) {
 			this.seenIds.add(cmd.id);
-			this.commands.push({ id: cmd.id, type: cmd.type, throttle: cmd.throttle, brake: cmd.brake, tilt: cmd.tilt });
+			this.commands.push({ id: cmd.id, type: cmd.type, throttle: cmd.throttle, brake: cmd.brake, tilt: cmd.tilt,
+				...(cmd.boost !== undefined ? { boost: cmd.boost } : {}) });
 			if (this.state.tick % SNAPSHOT_INTERVAL === 0 || this.state.terminalReason) {
 				this.hashLog.push({ tick: this.state.tick, hash: rules.hashState(this.state) });
 			}

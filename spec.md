@@ -16,7 +16,7 @@ green flag before the tank runs dry.
 | Genre | Side-on physics hill-climb driving, single player |
 | Players | 1, local; ranked comparison is asynchronous via the Daily |
 | Session length | 25–90 s per run; 5–10 min per sitting |
-| Platforms | The StarHermit engine 1.55.0 (host API 1.55): natively in the StarHermit client and in browsers through the engine's web runtime; desktop (keyboard, mouse, gamepad) and mobile (touch pedals), portrait and landscape |
+| Platforms | The StarHermit engine 1.62.0 (host API 1.62): natively in the StarHermit client and in browsers through the engine's web runtime; desktop (keyboard, mouse, gamepad) and mobile (touch pedals), portrait and landscape |
 | Rendering | `starhermit:scene` (three.js-like scene graph) for the hills; `starhermit:ui` (immediate mode) for every screen and the HUD |
 | Simulation | Fixed 60 Hz integer-quantized step on the runtime's fixed steps, seeded, replayable |
 
@@ -24,7 +24,7 @@ green flag before the tank runs dry.
 
 | Path | Responsibility |
 |---|---|
-| `starhermit.txt` | Manifest: `launch=index.html`, `engine.entry=native/main.ts`, `engine.version=1.55.0`, `engine.minor=55`, capabilities `platform,storage,clipboard`, the `control.*` actions and their `engine.gamepad.*` defaults |
+| `starhermit.txt` | Manifest: `launch=index.html`, `engine.entry=native/main.ts`, `engine.version=1.62.0`, `engine.minor=62`, capabilities `platform,storage,clipboard`, the `control.*` actions and their `engine.gamepad.*` defaults |
 | `index.html`, `starhermit-files.json` | The engine's web loader and file index, written by `npm run package` (`starhermit package --web .`); never edited by hand |
 | `native/main.ts` | Entry: phase machine, fixed-step loop, countdown, input (actions, pedals by touch/mouse, hold or toggle), coaching, undo, achievements, progression, results, leaderboard posting, lifecycle |
 | `native/screens.ts` | Every screen, the HUD, pedal tray, countdown, pause and results panels, toast (`starhermit:ui`) |
@@ -54,16 +54,15 @@ Every run is one vehicle against a heightfield. Rules in: seeded terrain that is
 everyone on a given seed, a course that is finished or not finished. Rules out: AI racers,
 rubber-banding, overtaking mechanics, lap counting.
 
-**2. Four inputs, no hidden state.**
-Gas, brake, tilt left, tilt right. Everything the physics does follows from those and the
-slope under the wheels. Rules in: binary held inputs that read identically on keyboard, pedals
-and gamepad. Rules out: gear boxes, boost meters, upgrade trees, tuning screens — anything
-that would make two players with the same inputs get different results.
+**2. Deterministic inputs.**
+Gas, brake and the two tilt controls read the same on keyboard, pedals and gamepad. A run's
+terrain, vehicle and tuning are fixed at the start and recorded with inputs for replays.
+The stock Buggy and immutable Daily courses keep ranked runs comparable.
 
 **3. Fuel is the clock.**
 Pressure comes from a burning tank, not a countdown. Rules in: coasting downhill as a real
 strategy, fuel cans as the only pickup, "out of fuel" as a distinct, explained ending. Rules
-out: timers on the HUD in normal modes (only the Sprinter challenge caps ticks), health bars,
+out: timers on the HUD in normal modes (Sprinter is the timed challenge: a 14-second cap, with the seconds left drawn beside the score), health bars,
 damage models.
 
 **4. A crash is a verdict on one decision.**
@@ -88,8 +87,18 @@ a browser tab, and who enjoys the small skill of reading a slope before landing 
 *"Quick play — learn the basics"* with a note that the first run is a two-minute lesson.
 Pressing it starts lesson 1 (`tut-throttle`): the countdown's first beat shows the lesson text
 instead of "3", the GAS pedal pulses (the lesson's pedal), and the run begins with the persistent
-hint *"Hold ↑ or W to drive"* / *"Hold GAS to drive"* on touch-only devices. The hint clears the
-instant the player actually presses the throttle — never on a timer. The remaining lessons
+hint *"Hold ↑ or W to drive"* / *"Hold GAS to drive"* on touch-only devices. The hint clears
+after one fifth of a second of continuous throttle, or on the first tap in tap-to-toggle mode. The
+course (seed 191, 160 m, roughness 1) launches the car off two crests; holding gas still reaches
+the flag, and the hop is the first thing the run asks you to notice. While the wheels have been
+off the ground for more than a tenth of a second, a wordless slope-match meter sits under the
+status bar. Its centre tick is the slope ahead of the car (`slope(x + max(2, vx·0.4))`). The
+marker slides with pitch error, to the right when the nose is high — that is the tilt-forward
+side — green inside 0.18 rad, amber until 0.85, red past a crash angle. Where the marker sits is
+the signal, so a colour-vision palette does not have to recolour it. It is not an animation.
+While the marker is outside the green band, the tilt pedal that would centre it pulses.
+Holding gas through this lesson finishes with the marker off centre and no smooth-landing bonus;
+matching the slope scores the 50. The remaining lessons
 introduce one rule each: brake before a drop, tilt to match the slope, fuel is finite, then all
 four together. Returning players get *"Quick play — Stage N"* and resume the Journey.
 
@@ -151,7 +160,7 @@ reason (`round_over`, `no_fuel`, `already_stopped`). The same function backs hin
 | `finished` | `x >= goalX` |
 | `crashed` | `angleErr > 0.85 rad` or `impact > 26` on touchdown; or a non-finite vehicle value |
 | `out_of_fuel` | `fuel <= 0` while grounded and `|vx| < 0.3` |
-| `timeout` | `tick >= maxTicks` (default 18 000 = 5 sim-minutes; Sprinter uses 1 800) |
+| `timeout` | `tick >= maxTicks` (default 18 000 = 5 sim-minutes; Sprinter uses 840) |
 | `abandoned` | Quit to title mid-run (`abandon`, via the `abandon` command) |
 
 A terminated state is frozen: further `input` commands increment `invalidActions` and return
@@ -166,7 +175,7 @@ finishBonus     = finished ? 500 : 0
 landingBonus    = smoothLandings × 50      (angleErr < 0.18 rad after > 0.35 s of air)
 canBonus        = cansCollected × 25
 fuelBonus       = finished ? floor(fuel × 2) : floor(fuel)
-timeBonus       = finished ? floor((maxTicks − tick) / 60) : 0
+timeBonus       = finished ? 3 × floor((maxTicks − tick) / 60) : 0
 total           = sum of the above
 ```
 
@@ -202,8 +211,8 @@ solver or move suggestion.
 | Learn | 5 lessons (`TUTORIALS`), lengths 120–320, roughness 0.3–1.0 | no | Each states a `requires` gate (`minX`, `cans`); a lesson counts as learned only when the gate is met. Finishing the last lesson leads into Journey stage 1 |
 | Journey | 40 stages (`STAGES`), 5 tiers of 8; every 5th is a Mastery stage (longer, rougher, less fuel) | no | Best total per stage is stored; stage `i` unlocks when stage `i−1` is complete or `i <= lastStage + 1` |
 | Daily | One course per UTC date (`dailyContent`), length 380–540, roughness 0.8–1.3, 3 cans, 3 checkpoints, rotating theme | yes | Immutable per date; defective days are flagged `excluded`, never silently replaced |
-| Practice | 4 hill types (Easy/Rolling/Steep/Wild), roughness 0.5→1.55, length 300→660 | no | The only mode with undo |
-| Challenge | Hypermile (fuel 55, 1 can), Sprinter (30 s tick cap), Cliffside (roughness 1.8), Marathon (900 long) | no | Fixed seeds `0xbeef01`–`0xbeef04` |
+| Practice | Easy, Rolling, Steep, Wild, and Stunt trail, plus tracks launched from the editor | no | The only mode with undo |
+| Challenge | Hypermile (fuel 55, 1 can), Sprinter (14 s tick cap, seconds drawn beside the score, amber at 8 and under, red at 3 and under), Cliffside (roughness 1.8), Marathon (900 long) | no | Fixed seeds `0xbeef01`–`0xbeef04` |
 
 **Difficulty curve.** Journey length grows `220 + tier·90 + (i mod 8)·30` (+120 on Mastery),
 roughness `0.5 + tier·0.25 + (i mod 4)·0.08` capped at 1.8, fuel falls `110 − tier·10`
@@ -258,7 +267,7 @@ an `abandon` command.
 | Title | Key art backdrop, name, tagline, primary Quick-play button, five mode buttons with one-line descriptions, control strip, Leaderboards / Settings / How to play |
 | Mode setup | Level list with completion ticks, best scores, ★ for Mastery, 🔒 for locked; Back |
 | Countdown | Full-screen 3-2-1 (or the lesson text on the first beat) plus a "get ready" hint line |
-| HUD | Pause button, objective (`N m to the flag · ⚑ k/n`), progress track with checkpoint ticks and a position marker, speed/cans mirror, FUEL bar (`role="progressbar"`, red under 25 %), SCORE, coaching banner, 4-pedal tray |
+| HUD | Pause button, objective (`N m to the flag · ⚑ k/n`), progress track with checkpoint ticks and a position marker, speed/cans mirror, FUEL bar (`role="progressbar"`, red under 25 %), SCORE, Sprinter's seconds remaining, the airborne slope-match meter (no words; centre is the slope ahead; the correcting tilt pedal pulses outside the green band), coaching banner, 4-pedal tray |
 | Pause | Resume / Restart / Undo (Practice) / Quit, with the full settings form inline |
 | Results | Won/lost headline, per-line score table with total, new achievements, plain-language end-reason box, Next / Retry / Quit |
 | Leaderboard | Top-20 list, or the offline "unavailable" note |
@@ -586,15 +595,31 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.55.0
+## Garage
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+The Garage unlocks the Bike at 80 m, the Truck at 220 m and the Race car at 480 m of recorded driving. Their mass, power and fuel use change how they drive. Garage selection is saved with settings and applies in Journey, Practice and Challenge. Learn and the ranked Daily use the stock Buggy, and only stock runs post to the existing high-score board.
+
+Each vehicle earns engine and tire levels from distance and suspension and grip levels from finishes. Mastery adds air control for every kilometer driven, up to three levels. Finishing three distinct Journey stages earns a driver trait that improves fuel economy and landing tolerance. The same progression applies in Journey and Practice.
+
+Checkpoint elimination is an offline Challenge against three computer drivers on the same course. Once all but one remaining driver crosses a checkpoint, the last driver is eliminated. The first remaining driver to finish wins. The rules advance all drivers on the fixed simulation clock and record their states in the replay hash.
+
+Cups start with a three-stage Trophy road. Completing a stage unlocks the next and saves the fastest time. Clearing the road unlocks Ranked cup for signed-in players. A ranked attempt keeps its starting garage vehicle across the three stages. Each vehicle has its own leaderboard, sorted by combined time. The platform score script replays every input on the three fixed courses and accepts only the resulting complete time for that vehicle.
+
+Practice’s Stunt trail includes Ridge and Ravine jumps and moving rock hazards. Land safely after a flip or extended airtime to earn trick points. A clean landing from a marked jump scores a separate stunt bonus. Hold tilt near the apex to glide. Use the Boost button, B, or the controller’s south button to spend one of two charges.
+
+The track editor shapes six sections and places fuel cans and jumps. A versioned track code preserves the course for import and driving on another device. Editor courses start as Practice runs with undo.
+
+## Engine 1.62.0
+
+Browser play uses the StarHermit 1.62.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 Browser rendering uses the engine's asynchronous pipeline creation so newly encountered materials do not stall the page. Native play retains the engine's synchronous pipeline behavior.
 
-**Frame rate (host API 1.55 `setTargetFps`).** Under a finger (`primaryPointer() === "coarse"`) the game caps itself at 30 frames a second on the phone graphics levels (`levelIndex` ≤ 3), where steady 33 ms frames replace uneven ones; elsewhere, the title included (its sky and clouds stay in view), there is no game cap. The rules step on the fixed update, so driving is unchanged. The engine sets the cap aside while its menus are open, and the player's Frame rate limit still applies.
+**Graphics and frame pacing.** Options offers Auto and Custom. Auto adapts its scale using measured GPU work, aligns untimed frames with display refreshes, and uses its level’s effect memory budget. The player’s frame-rate setting controls presentation while driving remains on the 60 Hz fixed update.
 
 **Still scenery (host API 1.55).** The terrain, the trees, rocks and grass tufts (instanced, filled once), the checkpoint and goal poles and knobs, and the finish arch's posts and banner are `movable = false`, so the renderer caches them in shadow maps from the first frame and the scene's sync skips their transforms. The buggy is `movable = true` (it moves every frame); the bobbing cans and the waving flag cloths stay unset. Before this, every shadow caster was marked still, the buggy and cans included, so the engine promoted them back to movable on their first move each level with a console line and an extra shadow-cache redraw.
+
+**Sun penumbra (host API 1.58).** The key light's shadow is contact-hardening at the sun's angular size (0.53°): sharp where a wheel, tree or rock meets the ground, softer farther from the caster. The graphics level caps the sample count.
 
 **Star twinkle on the engine clock (host API 1.55 `frame_time()`).** The night stars' twinkle reads `frame_time()` in the shader; the game writes only its on/off switch (off under Reduced motion or a still sky, where the stars hold full brightness as before).
 
@@ -602,4 +627,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+On engine 1.62.0 (host API minor 62), memory limits are left unset, so they follow the device and the graphics level in play. A level the player picks above what the device recommends does not raise those budgets. File images fit that level's texture cap as they upload. Canvas textures (the checker banner, the can halo and the particle sprite) stay the size they are painted. There is no attract or idle mode, so the HUD and cursor stay up for the whole session.

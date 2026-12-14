@@ -6,7 +6,7 @@
 // logic is covered by these pure functions. Run: node --test tests/progress.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_PROGRESS, DEFAULT_SETTINGS, merge, normalize, pickSettings, readForeign } from '../progress.js';
+import { DEFAULT_PROGRESS, DEFAULT_SETTINGS, merge, normalize, pickSettings, readForeign, tuning } from '../progress.js';
 
 test('normalize fills defaults and drops invalid fields', () => {
 	assert.deepEqual(normalize(null), DEFAULT_PROGRESS);
@@ -34,6 +34,14 @@ test('merge keeps the best of both devices', () => {
 	assert.deepEqual(merge(a, null), normalize(a), 'nothing remote');
 });
 
+test('cup records unlock each known road track and merge the fastest valid time', () => {
+  const a = { cupRoad: { 'cup-1': 13000, 'cup-2': 48000, 'cup-3': 90000, other: 3 } };
+  const b = { cupRoad: { 'cup-1': 17000, 'cup-3': 22000 } };
+  const expected = { 'cup-1': 13000, 'cup-2': 48000, 'cup-3': 22000 };
+  assert.deepEqual(merge(a, b).cupRoad, expected);
+  assert.deepEqual(merge(b, a).cupRoad, expected);
+});
+
 test('the browser build cloud save migrates its progress and options', () => {
 	const old = JSON.stringify({
 		schemaVersion: 1, savedAt: 1760000000000,
@@ -51,6 +59,18 @@ test('the browser build cloud save migrates its progress and options', () => {
 
 test('old account settings: only the game options with valid values carry over', () => {
 	assert.deepEqual(pickSettings({ leftHanded: 'yes', palette: 'sepia', holdToDrive: true }), { holdToDrive: true });
+	assert.deepEqual(pickSettings({ vehicleId: 'bike' }), { vehicleId: 'bike' });
+	assert.deepEqual(pickSettings({ vehicleId: '__proto__' }), {});
 	assert.deepEqual(pickSettings(null), {});
-	assert.deepEqual(DEFAULT_SETTINGS, { leftHanded: false, holdToDrive: true, palette: 'default', telemetryConsent: false });
+	assert.deepEqual(DEFAULT_SETTINGS, { leftHanded: false, holdToDrive: true, palette: 'default', telemetryConsent: false, vehicleId: 'buggy' });
+});
+
+test('vehicle tuning follows per-vehicle records and earned Journey finishes', () => {
+	const progress = merge(
+		{ vehicleDistance: { bike: 2100, buggy: 400, invalid: 999 }, vehicleFinishes: { bike: 4 }, stagesCompleted: { a: 1 } },
+		{ vehicleDistance: { bike: 1700 }, vehicleFinishes: { bike: 2 }, stagesCompleted: { b: 1, c: 1 } },
+	);
+	assert.deepEqual(progress.vehicleDistance, { bike: 2100, buggy: 400 });
+	assert.deepEqual(tuning(progress, 'bike'), { engine: 3, tires: 3, suspension: 3, grip: 2, mastery: 2, trait: 1 });
+	assert.deepEqual(tuning(progress, 'buggy'), { engine: 1, tires: 0, suspension: 0, grip: 0, mastery: 0, trait: 1 });
 });

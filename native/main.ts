@@ -20,11 +20,11 @@ import { withLanguageRender as __l10nRender } from "./l10n/menu.ts";
 // and slow frames never cost time and play scripts replay exactly. The
 // vehicle is drawn between the last two steps by the frame's interpolation.
 import "./i18n.ts";
-import { clipboard, frame, levelSettings, onFixedUpdate, onPreferencesChange, onRender, onResume, onStart, onSuspend, onUpdate, preferences, setFixedRate, setTargetFps } from "starhermit:engine";
+import { clipboard, frame, levelSettings, onFixedUpdate, onPreferencesChange, onRender, onResume, onStart, onSuspend, onUpdate, preferences, setFixedRate } from "starhermit:engine";
 import { bindings, onAction, onPointerButton, onTouch, primaryPointer, value } from "starhermit:input";
 import * as ui from "starhermit:ui";
 import { onSessionEnded, requestSignIn } from "starhermit:platform";
-import { Content, Rules, Sess, type Breakdown, type Config, type Daily, type Result, type Session, type State, type Tutorial, type Vehicle } from "./game.ts";
+import { Content, Cup, Rules, Sess, type Breakdown, type Config, type CupRecord, type Daily, type Result, type Session, type State, type Tutorial, type Vehicle, type VehicleId } from "./game.ts";
 import * as audio from "./audio.ts";
 import { sh, N, T } from "./i18n.ts";
 import * as platform from "./platform.ts";
@@ -33,8 +33,8 @@ import * as render from "./render.ts";
 import { drawScreens } from "./screens.ts";
 import { applyContrast, initStyles } from "./style.ts";
 
-export type Screen = "title" | "setup" | "settings" | "help" | "leaderboard" | "game";
-export type Mode = "journey" | "learn" | "daily" | "practice" | "challenge";
+export type Screen = "title" | "setup" | "garage" | "editor" | "settings" | "help" | "leaderboard" | "game";
+export type Mode = "journey" | "learn" | "daily" | "practice" | "challenge" | "cup";
 export type Phase = "title" | "mode-select" | "preparing" | "countdown" | "active" | "paused" | "resolving" | "results";
 export type Pedal = "throttle" | "brake" | "tiltL" | "tiltR";
 export const PEDALS: Pedal[] = ["tiltL", "brake", "throttle", "tiltR"];
@@ -45,9 +45,11 @@ export interface LevelMeta {
   /** The display name (translated where drawn). */
   name: () => string;
   intro?: string; tutorial?: Tutorial; daily?: Daily;
+  trackCode?: string;
+  rankedCup?: boolean;
 }
 export interface Coach {
-  throttled: boolean; tilted: boolean; airHint: boolean; fuelHint: boolean; idle: number;
+  throttled: boolean; throttleTicks: number; tilted: boolean; airHint: boolean; fuelHint: boolean; idle: number;
   active: "gas" | "idle" | "air" | "fuel" | null;
   /** The hint text (drawn each frame in the current language) and when it hides (frame time; 0 never). */
   hint: (() => string) | null; hintUntil: number;
@@ -56,6 +58,7 @@ export interface Coach {
 export interface Results {
   result: Result; breakdown: Breakdown; won: boolean; newAchievements: string[];
   nextLabel: string | null; stageName: () => string; isDaily: boolean;
+  cupMs: number | null; cupTotal: number | null;
 }
 
 const ACHIEVEMENTS: { key: string; name: string; check: (c: { finished: boolean; smoothLandings: number; streak: number; stagesCompleted: number; totalDistance: number }) => boolean }[] = [
@@ -83,12 +86,32 @@ export const app = {
   results: null as Results | null,
   lb: null as { posted: boolean; rank: number | null } | "posting" | null,
   board: null as { loading: boolean; entries: { name: string; score: number; me?: boolean }[] | null } | null,
+  cupBoard: null as VehicleId | null,
+  cup: null as { vehicle: VehicleId; tracks: CupRecord[] } | null,
   mirror: "",
   daily: null as Daily | null,
 };
 export const settings = platform.settings;
+export const VEHICLE_NAMES: Record<VehicleId, string> = {
+  buggy: N("Buggy"), bike: N("Bike"), truck: N("Truck"), racer: N("Race car"),
+};
+export function vehicleUnlocked(id: VehicleId): boolean {
+  return progress().totalDistance >= Rules.VEHICLES[id].unlockDistance;
+}
+export function garageVehicle(): VehicleId {
+  return vehicleUnlocked(settings.vehicleId) ? settings.vehicleId : "buggy";
+}
+export function selectVehicle(id: VehicleId): void {
+  if (!vehicleUnlocked(id)) return;
+  click();
+  platform.setSetting("vehicleId", id);
+}
 let streak = 0;
 const now = (): number => frame().time;
+let boostQueued = false;
+export function queueBoost(): void {
+  if (app.phase === "active") boostQueued = true;
+}
 
 // ------------------------------------------------------------------ helpers
 export function announce(text: string, assertive = false): void {
@@ -163,12 +186,20 @@ export function showSetup(mode: Mode): void {
   app.setupMode = mode;
   show("setup", null);
 }
-export function openPage(screen: "settings" | "help"): void { click(); show(screen, "btn-back"); }
+export function openPage(screen: "garage" | "editor" | "settings" | "help"): void { click(); show(screen, "btn-back"); }
 export function backToTitle(): void { click(); showTitle(); }
-export function showLeaderboard(): void {
+export function showLeaderboard(vehicle: VehicleId | null = null): void {
   click();
   show("leaderboard", "btn-back");
+  app.cupBoard = vehicle;
   app.board = { loading: true, entries: null };
+  const pending = app.board;
+  if (vehicle) {
+    void platform.readBoard(`cup-${vehicle}`).then((entries) => {
+      if (app.screen === "leaderboard" && app.board === pending) app.board = { loading: false, entries };
+    });
+    return;
+  }
   const local = (): { name: string; score: number }[] => Object.entries(progress().dailyBest ?? {})
     .map(([id, score]) => ({ date: id.replace(/^daily-/, ""), score }))
     .sort((x, y) => y.score - x.score || (x.date < y.date ? 1 : -1))
@@ -176,7 +207,9 @@ export function showLeaderboard(): void {
     .map((e) => ({ name: e.date, score: e.score, daily: true }));
   // Signed in: the platform board (top 20). A guest: their own best Daily scores, as standalone did.
   if (!platform.signedIn()) { app.board = { loading: false, entries: local() }; return; }
-  void platform.readBoard().then((entries) => { if (app.screen === "leaderboard") app.board = { loading: false, entries }; });
+  void platform.readBoard().then((entries) => {
+    if (app.screen === "leaderboard" && app.board === pending) app.board = { loading: false, entries };
+  });
 }
 export function quickPlay(): void {
   click();
@@ -188,7 +221,9 @@ export function quickPlay(): void {
 function prepare(config: Config, meta: LevelMeta): void {
   endSession();
   app.phase = "preparing";
-  app.session = Sess.createSession(config);
+  const car = config.vehicleId ?? (meta.kind === "learn" || meta.kind === "daily" ? "buggy" : garageVehicle());
+  const tune = meta.kind === "practice" || meta.kind === "journey" ? platform.tuning(car) : undefined;
+  app.session = Sess.createSession({ ...config, ...(car === "buggy" ? {} : { vehicleId: car }), ...(tune ? { tune } : {}) });
   app.meta = meta;
   app.prevVehicle = { ...app.session.state.vehicle };
   app.results = null;
@@ -197,11 +232,12 @@ function prepare(config: Config, meta: LevelMeta): void {
   render.loadLevel(app.session.state, meta.theme || "meadow", config.seed);
   const hint = meta.tutorial?.hint;
   app.coach = {
-    throttled: false, tilted: false, airHint: false, fuelHint: false, idle: 0, active: null, hint: null, hintUntil: 0,
+    throttled: false, throttleTicks: 0, tilted: false, airHint: false, fuelHint: false, idle: 0, active: null, hint: null, hintUntil: 0,
     highlight: hint === "throttle" ? "throttle" : hint === "brake" ? "brake" : hint === "tilt" ? "tiltR" : null,
   };
   pedals.clear();
   toggled.clear();
+  boostQueued = false;
   lastInput = { throttle: 0, brake: 0, tilt: 0 };
   show("game", null);
   beginCountdown(3);
@@ -242,12 +278,46 @@ export function startDaily(d: Daily): void {
   prepare(Content.levelConfig(d, "daily"), { kind: "daily", index: 0, id: d.id, theme: d.theme, name: dailyLabel(d), daily: d });
 }
 export function startPractice(i: number): void {
-  const cfg: Config = { seed: (0x9ac0 + i * 977) >>> 0, length: 300 + i * 120, roughness: 0.5 + i * 0.35, fuel: 100, fuelCans: 2 + i, checkpoints: 2, mode: "practice" };
-  prepare(cfg, { kind: "practice", index: i, id: "practice-" + i, theme: Content.THEMES[i % Content.THEMES.length]!.id, name: () => T("Practice") });
+  const stunts = i === 4;
+  const cfg: Config = stunts ? { seed: 0x9ac0, length: 380, roughness: 0.32, fuel: 100, fuelCans: 4, checkpoints: 2, mode: "practice", stunts } :
+    { seed: (0x9ac0 + i * 977) >>> 0, length: 300 + i * 120, roughness: 0.5 + i * 0.35, fuel: 100, fuelCans: 2 + i, checkpoints: 2, mode: "practice" };
+  prepare(cfg, { kind: "practice", index: i, id: "practice-" + i, theme: Content.THEMES[i % Content.THEMES.length]!.id, name: () => stunts ? T("Stunt trail") : T("Practice"),
+    ...(stunts ? { intro: N("Hold tilt near the top of a jump to glide. Land on both wheels to score tricks.") } : {}) });
+}
+export function startCustomTrack(trackCode: string): void {
+  const cfg: Config = { seed: 0x9ac0, length: 336, roughness: 0, fuel: 100, fuelCans: 0, checkpoints: 2, mode: "practice", trackCode };
+  prepare(cfg, { kind: "practice", index: 0, id: "custom-track", theme: "meadow", name: () => T("Custom track"), trackCode });
+}
+export function copyTrack(trackCode: string): void {
+  click();
+  try { clipboard.writeText(trackCode); } catch { return; }
+  toast(T("Track code copied"));
 }
 export function startChallenge(i: number): void {
   const c = Content.CHALLENGES[i]!;
   prepare(Content.levelConfig(c.config, "challenge"), { kind: "challenge", index: i, id: c.id, theme: "ember", name: () => T(c.name) });
+}
+export function cupRoadComplete(): boolean {
+  return Cup.CUP_TRACKS.every((track) => !!progress().cupRoad[track.id]);
+}
+export function formatCupTime(ms: number): string {
+  const minutes = Math.floor(ms / 60000);
+  return `${minutes}:${(ms / 1000 % 60).toFixed(3).padStart(6, "0")}`;
+}
+export function startCupTrack(index: number, rankedCup = false): void {
+  const track = Cup.CUP_TRACKS[index];
+  if (!track) return;
+  const vehicle = rankedCup ? app.cup?.vehicle : garageVehicle();
+  if (!vehicle) return;
+  prepare(Cup.cupConfig(index, vehicle), {
+    kind: "cup", index, id: track.id, theme: track.theme, rankedCup, name: () => T("Stage {n}", { n: index + 1 }),
+  });
+}
+export function startRankedCup(): void {
+  if (!cupRoadComplete()) return;
+  if (!platform.signedIn()) { signIn(); return; }
+  app.cup = { vehicle: garageVehicle(), tracks: [] };
+  startCupTrack(0, true);
 }
 export function restartLevel(): void {
   click();
@@ -256,6 +326,8 @@ export function restartLevel(): void {
   if (m.kind === "journey") startJourneyLevel(m.index);
   else if (m.kind === "learn") startTutorial(m.index);
   else if (m.kind === "daily") startDaily(m.daily ?? dailyContent());
+  else if (m.kind === "cup") startCupTrack(m.index, m.rankedCup);
+  else if (m.trackCode) startCustomTrack(m.trackCode);
   else if (m.kind === "practice") startPractice(m.index);
   else startChallenge(m.index);
 }
@@ -263,6 +335,7 @@ export function nextLevel(): void {
   click();
   const m = app.meta;
   if (m?.kind === "journey" && m.index + 1 < Content.STAGES.length) startJourneyLevel(m.index + 1);
+  else if (m?.kind === "cup" && m.index + 1 < Cup.CUP_TRACKS.length) startCupTrack(m.index + 1, m.rankedCup);
   else if (m?.kind === "learn" && m.index + 1 < Content.TUTORIALS.length) startTutorial(m.index + 1);
   else if (m?.kind === "learn") startJourneyLevel(0); // training done: straight into the Journey
   else quitToTitle(false);
@@ -281,6 +354,7 @@ export function quitToTitle(withClick = true): void {
   endSession();
   app.meta = null;
   app.coach = null;
+  app.cup = null;
   render.showSky();
   showTitle();
 }
@@ -409,6 +483,7 @@ onAction((e) => {
   } else if (e.action === "undo") {
     if (app.meta?.kind === "practice" && (app.phase === "active" || app.phase === "paused")) undo();
   } else if (e.action === "recenter") render.recenter();
+  else if (e.action === "boost" && !ui.capturingKeys()) queueBoost();
 });
 
 // ------------------------------------------------------------------ coaching (game.js _coach)
@@ -428,11 +503,7 @@ function clearHint(): void { const c = app.coach!; c.active = null; c.hint = nul
 function onInput(input: { throttle: number; brake: number; tilt: number }): void {
   const c = app.coach;
   if (!c) return;
-  if (input.throttle) {
-    c.throttled = true;
-    if (c.active === "gas" || c.active === "idle") clearHint();
-    if (c.highlight === "throttle") c.highlight = null;
-  }
+  if (input.throttle && c.active === "idle") clearHint();
   if (input.tilt) {
     c.tilted = true;
     if (c.active === "air") clearHint();
@@ -443,6 +514,15 @@ function onInput(input: { throttle: number; brake: number; tilt: number }): void
 function coach(state: State, input: { throttle: number; tilt: number }): void {
   const c = app.coach, v = state.vehicle;
   if (!c || app.phase !== "active") return;
+  if (!c.throttled) {
+    c.throttleTicks = input.throttle ? c.throttleTicks + 1 : 0;
+    const needed = settings.holdToDrive === false ? 1 : Math.ceil(Rules.TICK_RATE / 5);
+    if (c.throttleTicks >= needed) {
+      c.throttled = true;
+      if (c.active === "gas") clearHint();
+      if (c.highlight === "throttle") c.highlight = null;
+    }
+  }
   if (c.hint && c.hintUntil && now() > c.hintUntil) { c.hint = null; c.active = null; }
   const fresh = (progress().runsPlayed || 0) < 6 || app.meta?.kind === "learn";
   // Stopped with no throttle for a second and a half: remind how to move.
@@ -479,24 +559,28 @@ function stepRun(): void {
   // Practice undo snapshot every 2 sim-seconds.
   if (app.meta?.kind === "practice" && s.state.tick % 120 === 0) s.pushUndoSnapshot();
   const st = s.state;
-  const before = { cans: st.cansCollected, cp: st.nextCheckpoint, smooth: st.smoothLandings, grounded: st.vehicle.grounded, terminal: st.terminalReason };
-  s.apply({ id: s.nextCommandId(), type: "input", throttle: input.throttle, brake: input.brake, tilt: input.tilt });
+  const before = { cans: st.cansCollected, cp: st.nextCheckpoint, smooth: st.smoothLandings, grounded: st.vehicle.grounded, terminal: st.terminalReason,
+    hits: st.stunts?.hits.length ?? 0 };
+  const boost = boostQueued;
+  boostQueued = false;
+  s.apply({ id: s.nextCommandId(), type: "input", ...input, ...(st.stunts && boost ? { boost } : {}) });
   fireEvents(before);
   if (s.finished()) resolve();
   else coach(s.state, input);
   if (s.state.tick % 30 === 0) app.mirror = T("{kmh} km/h · cans {n}", { kmh: Math.abs(s.state.vehicle.vx * 3.6).toFixed(0), n: s.state.cansCollected });
 }
 /** game.js _fireEvents: a sound, an announcement and the camera's shake per rules event. */
-function fireEvents(before: { cans: number; cp: number; smooth: number; grounded: boolean; terminal: string | null }): void {
+function fireEvents(before: { cans: number; cp: number; smooth: number; grounded: boolean; terminal: string | null; hits: number }): void {
   const s = app.session!.state;
   if (s.cansCollected > before.cans) audio.event("can", { variant: s.cansCollected });
   if (s.nextCheckpoint > before.cp) { audio.event("checkpoint"); announce(T("Checkpoint {n} of {total}", { n: s.nextCheckpoint, total: s.checkpoints.length })); }
-  if (s.smoothLandings > before.smooth) audio.event("land_smooth");
+  if (s.smoothLandings > before.smooth) { audio.event("land_smooth"); toast(`★ +${50 * (s.smoothLandings - before.smooth)}`); }
   if (s.vehicle.grounded && !before.grounded && s.smoothLandings === before.smooth) {
     audio.event("land_hard");
     render.addShake(0.25);
   }
   if (before.grounded && !s.vehicle.grounded) audio.event("airborne");
+  if ((s.stunts?.hits.length ?? 0) > before.hits) { audio.event("land_hard"); render.addShake(0.45); }
   if (s.terminalReason && !before.terminal) {
     if (s.terminalReason === "crashed") { audio.event("crash"); render.addShake(0.9); }
     if (s.terminalReason === "out_of_fuel") audio.event("dry");
@@ -515,10 +599,15 @@ function resolve(): void {
   if (won) audio.event("finish");
   const p = progress();
   streak = won ? streak + 1 : 0;
-  p.totalDistance = (p.totalDistance || 0) + Math.floor(s.state.vehicle.x);
+  p.totalDistance += result.breakdown.distance;
   p.runsPlayed = (p.runsPlayed || 0) + 1;
   if (app.coach) app.coach.hint = null;
   const m = app.meta!;
+  if (m.kind !== "learn" && m.kind !== "daily") {
+    const car = s.state.vehicleId ?? "buggy";
+    p.vehicleDistance[car] = (p.vehicleDistance[car] ?? 0) + result.breakdown.distance;
+    if (won) p.vehicleFinishes[car] = (p.vehicleFinishes[car] ?? 0) + 1;
+  }
   if (m.kind === "journey" && won) {
     p.stagesCompleted[m.id] = Math.max(p.stagesCompleted[m.id] || 0, result.breakdown.total);
     p.lastStage = Math.min(m.index + 1, Content.STAGES.length - 1);
@@ -545,20 +634,40 @@ function resolve(): void {
   }
   // Daily: the player's best per date is kept in the progress (the guest's leaderboard).
   if (m.kind === "daily") p.dailyBest[m.id] = Math.max(p.dailyBest[m.id] || 0, result.breakdown.total);
+  const cupMs = m.kind === "cup" && won ? Cup.cupTimeMs(result.ticks) : null;
+  const ranked = m.rankedCup ? app.cup : null;
+  let cupTotal: number | null = null;
+  if (cupMs !== null) {
+    if (ranked) {
+      ranked.tracks[m.index] = Cup.encodeCupInputs(s.commands);
+      if (ranked.tracks.length === Cup.CUP_TRACKS.length) {
+        cupTotal = Cup.cupTimeMs(ranked.tracks.reduce((ticks, track) => ticks + track.ticks, 0));
+      }
+    } else {
+      p.cupRoad[m.id] = Math.min(p.cupRoad[m.id] ?? cupMs, cupMs);
+      if (cupRoadComplete()) cupTotal = Cup.CUP_TRACKS.reduce((ms, track) => ms + p.cupRoad[track.id]!, 0);
+    }
+  }
   platform.saveNow();
 
   let nextLabel: string | null = null;
   if (m.kind === "journey" && m.index + 1 < Content.STAGES.length) nextLabel = N("Next stage");
+  else if (m.kind === "cup" && won && m.index + 1 < Cup.CUP_TRACKS.length) nextLabel = N("Next stage");
   else if (m.kind === "learn") nextLabel = m.index + 1 < Content.TUTORIALS.length ? N("Next lesson") : N("Start the Journey");
   // Losing a stage offers "Next" only where progress already allows it; losing a lesson still lets you move on.
   if (!won && m.kind === "journey") nextLabel = null;
-  app.results = { result, breakdown: result.breakdown, won, newAchievements: newAch, nextLabel, stageName: m.name, isDaily: m.kind === "daily" };
+  app.results = { result, breakdown: result.breakdown, won, newAchievements: newAch, nextLabel, stageName: m.name, isDaily: m.kind === "daily", cupMs, cupTotal };
   app.phase = "results";
   app.openedFrame = frame().frame;
-  app.focusNext = nextLabel ? "btn-next" : "btn-retry";
+  app.focusNext = nextLabel ? "btn-next" : m.rankedCup && won ? "btn-quit" : "btn-retry";
   ui.setFocus(null);
   announce(`${won ? T("Finished!") : T("Run over")} ${T("Total")} ${result.breakdown.total}`, true);
-  if (m.kind !== "learn") postToLeaderboard(result.breakdown.total);
+  if (ranked && cupTotal !== null) {
+    app.lb = "posting";
+    void platform.postCup(ranked.vehicle, ranked.tracks, cupTotal).then((r) => { if (app.session === s) app.lb = r; });
+  } else if (m.kind !== "learn" && m.kind !== "cup" && !s.state.vehicleId && !s.state.stunts && !s.state.tune && !s.state.race) {
+    postToLeaderboard(result.breakdown.total);
+  }
 }
 /** Signed in only: post the run total and show the player's board rank. */
 function postToLeaderboard(total: number): void {
@@ -624,21 +733,8 @@ onFixedUpdate(() => {
 });
 
 let frameDt = 0;
-/** The game's frame cap (host API 1.49 setTargetFps, set only on a change): 30 on phone levels
- * (levelIndex <= 3) under a finger, where steady 33 ms frames beat 33/50 ms jitter; none otherwise,
- * the title included (its sky and clouds stay in view behind it). The rules step on the fixed
- * update, so driving is unchanged. The engine sets it aside while its menus are open, and the
- * player's frame-rate limit still applies. */
-let frameCap = -1;
-function capFrames(): void {
-  const cap = frame().levelIndex <= 3 && primaryPointer() === "coarse" ? 30 : 0;
-  if (cap === frameCap) return;
-  frameCap = cap;
-  setTargetFps(cap || null);
-}
 onUpdate((dt) => {
   frameDt = dt;
-  capFrames();
   // Driving keys must not also walk the UI focus over the HUD (arrows move focus when nothing has it).
   if (app.screen === "game" && (app.phase === "active" || app.phase === "countdown") && PEDALS.some((p) => keyHeld(p))) ui.setFocus(null);
   applyLook();

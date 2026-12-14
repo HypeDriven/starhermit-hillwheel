@@ -1,0 +1,17 @@
+until 300 Hillwheel
+frames 120
+click Challenge.
+until 90 Checkpoint elimination
+frames 12
+click Checkpoint elimination
+until 200 Race position 4/4
+until 650 Eliminated at checkpoint
+save checkpoint-eliminated
+frames 12
+click =Try again
+until 200 m to the flag
+hold KeyW
+until 1500 Finished!
+release KeyW
+expect Checkpoint elimination complete
+save checkpoint-won

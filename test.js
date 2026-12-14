@@ -4,9 +4,13 @@
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import * as R from './rules.js';
 import * as C from './content.js';
 import { Session, verifyReplay } from './session.js';
+import { CUP_TRACKS, cupConfig, encodeCupInputs, verifyCupTime } from './cup.js';
+import { buildServer } from './tools/build-server.mjs';
 
 let passed = 0, failed = 0;
 function test(name, fn) {
@@ -48,11 +52,163 @@ test('no actions legal after terminal', () => {
 });
 
 console.log('== rules: simulation ==');
+test('the cup server verifies three complete tracks in the submitted vehicle', () => {
+	const source = readFileSync(new URL('./score-script.js', import.meta.url), 'utf8');
+	assert.equal(source, buildServer(), 'rebuild the deployed server after changing the shared rules');
+	const host = {};
+	runInNewContext(source, host);
+	const sendResult = (key, score, tracks) => host.game.onPlayerMessage({
+		message: { from: 'test-driver', data: { type: 'result', scores: { [key]: score }, evidence: { tracks } } },
+	}).scores[key]?.['test-driver'];
+	for (const vehicle of Object.keys(R.VEHICLES)) {
+		const tracks = CUP_TRACKS.map((_, index) => {
+			const session = new Session(cupConfig(index, vehicle));
+			while (!session.finished()) {
+				session.apply({ id: session.nextCommandId(), type: 'input', throttle: 1, brake: 0, tilt: 0 });
+			}
+			assert.equal(session.result().terminalReason, R.TERMINAL.FINISHED);
+			return encodeCupInputs(session.commands);
+		});
+		const time = verifyCupTime(vehicle, tracks);
+		assert.ok(time > 0);
+		assert.equal(sendResult(`cup-${vehicle}`, time, tracks), time);
+		assert.equal(sendResult(`cup-${vehicle}`, time - 1, tracks), undefined);
+		assert.equal(sendResult(`cup-${vehicle}`, time, tracks.slice(0, 2)), undefined);
+		assert.equal(sendResult(`cup-${vehicle}`, time, [{ ...tracks[0], input: '!' + tracks[0].input.slice(1) }, ...tracks.slice(1)]), undefined);
+		const other = vehicle === 'buggy' ? 'bike' : 'buggy';
+		assert.equal(sendResult(`cup-${other}`, time, tracks), undefined);
+	}
+	assert.equal(sendResult('high-score', 100, []), 100);
+});
+test('checkpoint elimination removes the last driver and replays the winning finish', () => {
+	const cfg = C.levelConfig(C.CHALLENGES.find((challenge) => challenge.id === 'ch-elimination').config, 'challenge');
+	const stopped = drive(R.createState(cfg), 1000, { throttle: 0 });
+	assert.equal(stopped.terminalReason, R.TERMINAL.ELIMINATED);
+	assert.equal(stopped.race.gate, 1);
+	const runnerUp = drive(R.createState(cfg), 1500, { throttle: 0.8 });
+	assert.equal(runnerUp.terminalReason, R.TERMINAL.RACE_LOST);
+	assert.equal(runnerUp.race.gate, 2);
+
+	const session = new Session(cfg);
+	while (!session.finished()) session.apply({ id: session.nextCommandId(), type: 'input', throttle: 1, brake: 0, tilt: 0 });
+	assert.equal(session.state.terminalReason, R.TERMINAL.FINISHED);
+	assert.equal(session.state.race.gate, 2);
+	assert.equal(session.state.race.rivals.filter((rival) => rival.terminalReason === R.TERMINAL.ELIMINATED).length, 2);
+	assert.equal(R.hashState(R.deserializeState(R.serializeState(session.state))), session.result().hash);
+	assert.equal(verifyReplay(session.exportReplay()).result.hash, session.result().hash);
+});
+test('garage vehicles drive with distinct fuel use and mass and replay exactly', () => {
+	const input = { throttle: 1, brake: 0, tilt: 0 };
+	const results = {};
+	for (const vehicleId of Object.keys(R.VEHICLES)) {
+		const s = new Session({ ...CFG, vehicleId }, vehicleId);
+		for (let tick = 0; tick < 60; tick++) s.apply({ id: tick.toString(), type: 'input', ...input });
+		const v = s.state.vehicle;
+		assert.equal(verifyReplay(s.exportReplay()).ok, true);
+		results[vehicleId] = { distance: v.x, fuel: v.fuel };
+	}
+	assert.ok(results.bike.fuel > results.buggy.fuel && results.buggy.fuel > results.racer.fuel && results.racer.fuel > results.truck.fuel);
+	assert.ok(results.racer.distance > results.bike.distance && results.bike.distance > results.truck.distance);
+	assert.deepEqual(
+		R.serializeState(R.createState({ ...CFG, mode: 'daily', vehicleId: 'racer' })),
+		R.serializeState(R.createState({ ...CFG, mode: 'daily' })),
+	);
+	assert.equal(R.createState({ ...CFG, vehicleId: '__proto__' }).vehicleId, undefined);
+});
 test('throttle accelerates and burns fuel', () => {
 	const s = R.createState(CFG);
 	drive(s, 120);
 	assert.ok(s.vehicle.x > 1, 'moved');
 	assert.ok(s.vehicle.fuel < 100, 'fuel burned');
+});
+test('stunt boost uses its own charges and replays with exact state', () => {
+	const s = new Session({ ...CFG, stunts: true, roughness: 0.32, length: 380 });
+	for (let tick = 0; tick < 90; tick++) s.apply({ id: String(tick), type: 'input', throttle: 0, brake: 0, tilt: 0, boost: true });
+	assert.equal(s.state.stunts.boost, 1);
+	assert.equal(s.state.vehicle.fuel, 100);
+	assert.ok(s.state.vehicle.x > 5);
+	assert.equal(verifyReplay(s.exportReplay()).ok, true);
+});
+test('stunt landings score completed flips and clean jumps and exclude crashes', () => {
+	const stunt = () => {
+		const s = R.createState({ ...CFG, roughness: 0, stunts: true, length: 380 });
+		Object.assign(s.vehicle, { x: 95, y: 0.92, grounded: false, vy: -4 });
+		Object.assign(s.stunts, { launch: 0, angle: 0 });
+		s.airTime = 1.25;
+		return s;
+	};
+	const clean = stunt();
+	clean.vehicle.angle = Math.PI * 2;
+	R.step(clean, {});
+	assert.equal(clean.stunts.jumpScore, 150);
+	assert.ok(clean.stunts.trickScore > 140);
+	const crashed = stunt();
+	crashed.vehicle.angle = Math.PI;
+	R.step(crashed, {});
+	assert.equal(crashed.terminalReason, 'crashed');
+	assert.equal(crashed.stunts.trickScore, 0);
+	assert.equal(crashed.stunts.jumpScore, 0);
+});
+test('holding tilt at the apex enables glide and a moving rock drains fuel on contact', () => {
+	const make = () => {
+		const s = R.createState({ ...CFG, roughness: 0, stunts: true, length: 380 });
+		Object.assign(s.vehicle, { y: 8, grounded: false, vy: 0 });
+		Object.assign(s.stunts, { glideTicks: 60, tiltTicks: 11 });
+		return s;
+	};
+	const gliding = R.step(make(), { tilt: 1 });
+	assert.ok(gliding.vehicle.y > R.step(make(), {}).vehicle.y);
+	const hit = make();
+	hit.tick = 90;
+	Object.assign(hit.vehicle, { x: R.STUNT_ROCKS[0], y: 0.9, grounded: true, vx: 10 });
+	R.step(hit, {});
+	assert.deepEqual(hit.stunts.hits, [0]);
+	assert.equal(hit.vehicle.fuel, 92);
+});
+test('earned tuning changes driving but is ignored in the Daily', () => {
+	const tune = { engine: 3, tires: 3, suspension: 3, grip: 3, mastery: 3, trait: 2 };
+	const upgraded = drive(R.createState({ ...CFG, tune }), 90);
+	const original = drive(R.createState(CFG), 90);
+	assert.ok(upgraded.vehicle.x > original.vehicle.x);
+	assert.ok(upgraded.vehicle.fuel > original.vehicle.fuel);
+	assert.equal(R.createState({ ...CFG, mode: 'daily', tune }).tune, undefined);
+});
+test('tires retain momentum, grip brakes harder, and mastery increases air control', () => {
+	const state = tune => {
+		const s = R.createState({ ...CFG, roughness: 0, tune });
+		s.vehicle.vx = 20;
+		return s;
+	};
+	assert.ok(R.step(state({ tires: 3 }), {}).vehicle.vx > R.step(state(), {}).vehicle.vx);
+	assert.ok(R.step(state({ grip: 3 }), { brake: 1 }).vehicle.vx < R.step(state(), { brake: 1 }).vehicle.vx);
+	const airborne = tune => {
+		const s = state(tune);
+		Object.assign(s.vehicle, { grounded: false, y: 10 });
+		return R.step(s, { tilt: 1 }).vehicle.av;
+	};
+	assert.ok(airborne({ mastery: 3 }) > airborne());
+	const landing = tune => {
+		const s = state(tune);
+		Object.assign(s.vehicle, { grounded: false, y: 1, vy: -27 });
+		return R.step(s, {}).terminalReason;
+	};
+	assert.equal(landing(), 'crashed');
+	assert.equal(landing({ suspension: 1 }), null);
+});
+test('custom track codes share hills, fuel cans, jumps and deterministic snapshots', () => {
+	const code = 'HW1-435032303132';
+	const track = R.decodeTrack(code.toLowerCase());
+	assert.equal(R.encodeTrack(track), code);
+	assert.equal(R.decodeTrack('HW1-999999999999'), null);
+	const s = new Session({ ...CFG, trackCode: code });
+	assert.equal(s.state.terrain.height(48), 4);
+	assert.ok(s.state.cans.some((can) => can.x === 38));
+	assert.ok(R.courseJumps(s.state).some((jump) => jump.x === 48));
+	const restored = Session.restore(s.snapshot());
+	assert.equal(restored.state.terrain.height(48), 4);
+	assert.equal(restored.state.trackCode, code);
+	assert.equal(verifyReplay(s.exportReplay()).ok, true);
+	assert.equal(R.createState({ ...CFG, mode: 'daily', trackCode: code }).trackCode, undefined);
 });
 test('brake decelerates to stop', () => {
 	const s = R.createState(CFG);

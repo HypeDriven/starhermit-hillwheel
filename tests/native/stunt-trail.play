@@ -1,0 +1,15 @@
+until 300 Hillwheel
+frames 150
+click Practice. Pick a hill type
+until 60 Stunt trail
+frames 10
+click =Stunt trail
+until 120 Boost 2/2
+frames 240
+hold KeyW
+key KeyB 2
+until 120 Boost 1/2
+expect Ridge jump
+frames 80
+release KeyW
+save stunt-trail

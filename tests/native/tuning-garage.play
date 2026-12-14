@@ -1,0 +1,24 @@
+until 300 Hillwheel
+frames 150
+click =Garage
+until 90 Suspension 0
+frames 12
+click =← Back
+until 90 Hillwheel
+frames 12
+click Journey. 40 stages
+until 60 =Stage 1
+frames 12
+click =Stage 1
+until 120 m to the flag
+hold KeyW
+until 1500 Finished!
+release KeyW
+frames 12
+click =Quit to title
+until 120 Hillwheel
+frames 12
+click =Garage
+until 90 Suspension 1
+expect Mastery 0
+save garage-upgraded

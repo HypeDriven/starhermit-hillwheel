@@ -1,0 +1,31 @@
+# viewport 1440x900@1
+until 300 Hillwheel
+frames 40
+save 01-title
+click Challenge.
+until 120 Sprinter
+click =Sprinter — Short course, tight clock. Beat the timeout.
+until 250 m to the flag
+frames 30
+hold KeyW
+frames 120
+save 04-climb
+key ArrowRight 20
+frames 60
+key ArrowLeft 12
+frames 60
+save 05-mid
+frames 120
+save 06-late
+repeat 1500 until Total
+  frames 30
+end
+release KeyW
+frames 30
+save 08-results
+click =Quit to title
+until 180 Hillwheel
+frames 20
+click Journey.
+frames 40
+save 10-journey

@@ -25,7 +25,9 @@ export const TUTORIALS = [
 		id: 'tut-throttle', order: 0, title: 'Give it throttle',
 		text: 'Hold GAS (↑ / W) to build speed. Reach the green flag.',
 		requires: { minX: 60 }, hint: 'throttle',
-		config: { length: 120, roughness: 0.3, fuel: 100, checkpoints: 1, fuelCans: 0 },
+		// Seed 191: two crests launch the car. Gas alone still reaches the flag;
+		// matching the slope on the way down is what scores the landing.
+		config: { seed: 191, length: 160, roughness: 1, fuel: 100, checkpoints: 1, fuelCans: 0 },
 	},
 	{
 		id: 'tut-brake', order: 1, title: 'Brake before the drop',
@@ -90,9 +92,11 @@ export const STAGES = buildStages();
 
 export const CHALLENGES = [
 	{ id: 'ch-hypermile', name: 'Hypermile', desc: 'Finish with the most fuel left. Fuel is scarce.', config: { length: 400, roughness: 0.9, fuel: 55, fuelCans: 1, seed: 0xbeef01 } },
-	{ id: 'ch-sprinter', name: 'Sprinter', desc: 'Short course, tight clock. Beat the timeout.', config: { length: 260, roughness: 0.8, fuel: 100, fuelCans: 1, seed: 0xbeef02, maxTicks: TICK_RATE * 30 } },
+	{ id: 'ch-sprinter', name: 'Sprinter', desc: 'Short course, tight clock. Beat the timeout.', config: { length: 260, roughness: 0.8, fuel: 100, fuelCans: 1, seed: 0xbeef02, maxTicks: TICK_RATE * 14 } },
 	{ id: 'ch-cliffside', name: 'Cliffside', desc: 'Violent terrain. Land smooth or not at all.', config: { length: 420, roughness: 1.8, fuel: 110, fuelCans: 3, seed: 0xbeef03 } },
 	{ id: 'ch-marathon', name: 'Marathon', desc: 'A long haul over the whole countryside.', config: { length: 900, roughness: 1.1, fuel: 120, fuelCans: 6, seed: 0xbeef04 } },
+	{ id: 'ch-elimination', name: 'Checkpoint elimination', desc: 'The last driver to each checkpoint drops out. Reach the finish first.',
+		config: { length: 360, roughness: 0.52, fuel: 115, fuelCans: 3, checkpoints: 2, seed: 0xbeef05, elimination: true } },
 ];
 
 // --- Daily ---------------------------------------------------------------------
@@ -137,6 +141,7 @@ export function levelConfig(level, mode) {
 		fuelCans: level.fuelCans,
 		checkpoints: level.checkpoints,
 		maxTicks: level.maxTicks,
+		...(level.elimination ? { elimination: true } : {}),
 		mode: mode || 'journey',
 	};
 }

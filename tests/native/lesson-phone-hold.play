@@ -1,0 +1,13 @@
+# viewport 390x844
+until 300 Hillwheel
+frames 40
+touch =Quick play — learn the basics
+until 250 Hold GAS to drive
+touch =Gas
+frames 6
+expect Hold GAS to drive
+save quick-tap-keeps-coach
+hold KeyW
+until 300 m to the flag
+release KeyW
+save held-gas-drives

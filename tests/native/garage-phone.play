@@ -1,0 +1,103 @@
+# viewport 390x844@3
+until 300 Hillwheel
+frames 20
+touch =Garage
+until 120 Buggy ✓
+expect Bike 🔒
+expect Truck 🔒
+expect Race car 🔒
+save garage-locked
+touch =← Back
+until 120 Hillwheel
+frames 10
+touch =Settings
+until 120 Hold to drive
+frames 10
+touch Hold to drive
+frames 10
+touch =← Back
+until 120 Hillwheel
+frames 15
+touch Journey. 40 stages
+until 120 =Stage 1
+frames 16
+touch =Stage 1
+until 300 m to the flag
+frames 40
+touch =Gas
+until 1500 Finished!
+frames 16
+touch =Quit to title
+until 120 Hillwheel
+frames 15
+touch =Garage
+until 120 =Bike
+expect =Truck
+expect Race car 🔒
+frames 10
+touch =Bike
+until 90 Bike ✓
+save garage-bike-selected
+touch =← Back
+until 120 Hillwheel
+frames 15
+touch Practice. Pick a hill type
+until 120 =Easy hills
+expect =Bike
+frames 15
+touch =Easy hills
+until 300 m to the flag
+frames 30
+touch =Gas
+frames 220
+save garage-bike-driving
+until 1800 Finished!
+expect =Bike
+frames 15
+touch =Quit to title
+until 120 Hillwheel
+frames 15
+touch =Garage
+until 120 =Race car
+frames 10
+touch =Truck
+until 90 Truck ✓
+save garage-truck-selected
+touch =← Back
+until 120 Hillwheel
+frames 15
+touch Practice. Pick a hill type
+until 120 =Easy hills
+expect =Truck
+frames 15
+touch =Easy hills
+until 300 m to the flag
+frames 30
+touch =Gas
+frames 130
+save garage-truck-driving
+touch =Pause
+until 120 =Quit to title
+frames 10
+touch =Quit to title
+until 120 Hillwheel
+frames 15
+touch =Garage
+until 120 =Race car
+frames 10
+touch =Race car
+until 90 Race car ✓
+save garage-roster
+touch =← Back
+until 120 Hillwheel
+frames 15
+touch Practice. Pick a hill type
+until 120 =Easy hills
+expect =Race car
+frames 15
+touch =Easy hills
+until 300 m to the flag
+frames 30
+touch =Gas
+frames 130
+save garage-race-car-driving

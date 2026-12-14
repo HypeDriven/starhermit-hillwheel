@@ -24,3 +24,13 @@ test('every used key is translated in every locale; placeholders intact', () => 
 	assert.deepEqual(audit(TABLES, usedKeys()), []);
 });
 
+test('packaged locale tables include the full set of game messages', () => {
+	const locales = readdirSync(new URL('assets/l10n/strings/', ROOT)).filter(file => file.endsWith('.json'));
+	const required = usedKeys();
+	for (const file of locales) {
+		const table = JSON.parse(read(`assets/l10n/strings/${file}`));
+		assert.deepEqual(required.filter(key => !Object.hasOwn(table, key)), [], file);
+		assert.deepEqual(table, TABLES[file.slice(0, -5)], file);
+	}
+});
+

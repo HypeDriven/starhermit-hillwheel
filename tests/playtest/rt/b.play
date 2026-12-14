@@ -1,0 +1,5 @@
+until 300 Hillwheel
+frames 30
+click Garage
+frames 40
+save b1-garage

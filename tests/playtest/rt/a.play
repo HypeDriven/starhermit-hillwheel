@@ -1,0 +1,22 @@
+until 300 Hillwheel
+frames 30
+click Challenge.
+until 120 Sprinter
+frames 20
+click =Sprinter — Short course, tight clock. Beat the timeout.
+until 250 m to the flag
+frames 20
+save a1-start
+hold KeyW
+frames 120
+save a2-3s
+frames 200
+save a3-7s
+frames 300
+save a4-12s
+repeat 2200 until Total
+  frames 40
+end
+release KeyW
+frames 30
+save a5-results

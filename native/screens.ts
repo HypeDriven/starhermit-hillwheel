@@ -9,7 +9,7 @@ import { openLocalizedOptions as __l10nOptions } from "./l10n/menu.ts";
 // strip, Leaderboards / Settings / How to play / Invite / Sign in), the mode
 // setup lists, Settings, How to play, Leaderboards; the run's HUD (pause
 // button, objective and course track, speed and cans, the fuel meter, the
-// score), the coaching banner, the four-pedal tray (left-handed mirrors it,
+// score, the airborne slope-match meter), the coaching banner, the four-pedal tray (left-handed mirrors it,
 // the lesson's pedal pulses), the 3-2-1 countdown, the pause and results
 // panels, and the account toast. The browser's media queries are layouts
 // picked by the window's logical size: desktop (≥ 1024 px: a wider panel,
@@ -23,7 +23,7 @@ import { openLocalizedOptions as __l10nOptions } from "./l10n/menu.ts";
 // strip, Leaderboards / Settings / How to play / Invite / Sign in), the mode
 // setup lists, Settings, How to play, Leaderboards; the run's HUD (pause
 // button, objective and course track, speed and cans, the fuel meter, the
-// score), the coaching banner, the four-pedal tray (left-handed mirrors it,
+// score, the airborne slope-match meter), the coaching banner, the four-pedal tray (left-handed mirrors it,
 // the lesson's pedal pulses), the 3-2-1 countdown, the pause and results
 // panels, and the account toast. The browser's media queries are layouts
 // picked by the window's logical size: desktop (≥ 1024 px: a wider panel,
@@ -34,14 +34,14 @@ import { frame } from "starhermit:engine";
 import { requestRebind } from "starhermit:input";
 import * as draw from "starhermit:draw";
 import * as ui from "starhermit:ui";
-import { Content, Rules } from "./game.ts";
+import { Content, Cup, Rules, type State, type VehicleId } from "./game.ts";
 import { sh, N, T } from "./i18n.ts";
 import * as platform from "./platform.ts";
 import { PALETTES, type Palette } from "./platform.ts";
 import {
-  app, backToTitle, canUndo, click, coachHint, copyInvite, countdownText, dailyContent, dailyLabel, gasVerb, isFirstRun, keysFor, leaderboardLine,
-  nextLevel, openPage, pauseRun, pedalRects, pedalShown, progress, quickPlay, quitToTitle, restartLevel, resumeRun, settings,
-  showLeaderboard, showSetup, signIn, stageLabel, startChallenge, startDaily, startJourneyLevel, startPractice, startTutorial, touchOnly, undo,
+  VEHICLE_NAMES, app, backToTitle, canUndo, click, coachHint, copyInvite, copyTrack, countdownText, cupRoadComplete, dailyContent, dailyLabel, formatCupTime, garageVehicle, gasVerb, isFirstRun, keysFor, leaderboardLine,
+  nextLevel, openPage, pauseRun, pedalRects, pedalShown, progress, queueBoost, quickPlay, quitToTitle, restartLevel, resumeRun, settings,
+  selectVehicle, showLeaderboard, showSetup, signIn, stageLabel, startChallenge, startCupTrack, startCustomTrack, startDaily, startJourneyLevel, startPractice, startRankedCup, startTutorial, touchOnly, undo, vehicleUnlocked,
   type Mode, type Pedal,
 } from "./main.ts";
 
@@ -115,6 +115,8 @@ export function drawScreens(): void {
   switch (app.screen) {
     case "title": page("title", L, titleScreen); break;
     case "setup": page("setup", L, setupScreen); break;
+    case "garage": page("garage", L, garageScreen); break;
+    case "editor": page("editor", L, editorScreen); break;
     case "settings": page("settings", L, settingsScreen); break;
     case "help": {
       const version = JSON.stringify(["throttle", "brake", "tilt_back", "tilt_forward", "pause", "undo", "recenter"].map((action) => keysFor(action)));
@@ -154,7 +156,8 @@ function page(key: string, L: Layout, build: (w: number, L: Layout) => void): vo
 function backButton(w: number): void { flow("back-row", [{ id: "btn-back", text: T("← Back"), style: "btn-small", act: backToTitle }], w); }
 
 // ------------------------------------------------------------------ title
-const MODE_DESCRIPTIONS: Record<Mode, string> = {
+type StandardMode = Exclude<Mode, "cup">;
+const MODE_DESCRIPTIONS: Record<StandardMode, string> = {
   journey: N("40 stages, easy to wild. Your progress is saved."),
   learn: N("Five short lessons, one control at a time."),
   daily: N("One shared course per day — the same hills for everyone."),
@@ -186,7 +189,7 @@ function titleScreen(w: number): void {
   para(first ? T("Your first run is a two-minute lesson. Skip it any time from Journey below.")
     : T("Journey: {progress}", { progress: T("{done}/{total} stages", { done, total: Content.STAGES.length }) }), w, "note", "primary-note", true);
   const daily = dailyContent();
-  const modes: [Mode, string][] = [
+  const modes: [StandardMode, string][] = [
     ["journey", T("Journey")], ["learn", T("Learn")], ["daily", T("Daily — {date}", { date: daily.date })],
     ["practice", T("Practice")], ["challenge", T("Challenge")],
   ];
@@ -208,6 +211,9 @@ function titleScreen(w: number): void {
       }), w, "strip-text", "controls-text");
   }, { style: "strip", width: w });
   const row: Btn[] = [
+    { id: "btn-cups", text: T("Cups"), style: "btn-small", act: () => showSetup("cup") },
+    { id: "btn-garage", text: T("Garage"), style: "btn-small", act: () => openPage("garage") },
+    { id: "btn-editor", text: T("Track editor"), style: "btn-small", act: openEditor },
     { id: "btn-leaderboards", text: T("Leaderboards"), style: "btn-small", act: showLeaderboard },
     { id: "btn-settings", text: T("Settings"), style: "btn-small", act: () => openPage("settings") },
     { id: "btn-help", text: T("How to play"), style: "btn-small", act: () => openPage("help") },
@@ -217,8 +223,84 @@ function titleScreen(w: number): void {
   flow("title-row", row, w);
 }
 
+function garageScreen(w: number): void {
+  heading("h1", T("Garage"), w, "garage-h");
+  para(T("Distance: {n} m", { n: progress().totalDistance }), w, "tagline", "garage-distance");
+  const selected = garageVehicle();
+  for (const id of Object.keys(VEHICLE_NAMES) as VehicleId[]) {
+    const name = T(VEHICLE_NAMES[id]);
+    const spec = Rules.VEHICLES[id];
+    const unlocked = vehicleUnlocked(id);
+    const text = id === selected ? `${name} ✓` : unlocked ? name : T("{label} 🔒", { label: name });
+    ui.column(`garage-${id}`, () => {
+      button({ id: `vehicle-${id}`, text, style: id === selected ? "btn-done" : "btn", disabled: !unlocked, act: () => selectVehicle(id) }, w);
+      para(T("Weight {weight}% · Fuel use {fuel}%", { weight: Math.round(spec.mass * 100), fuel: Math.round(spec.fuelUse * 100) }), w, "note");
+      if (!unlocked) para(T("Unlocks at {n} m", { n: spec.unlockDistance }), w, "note");
+    }, { spacing: 3, width: w });
+  }
+  const tune = platform.tuning(selected);
+  ui.column("garage-tune", () => {
+    para(T("Engine {engine} · Tires {tires} · Suspension {suspension} · Grip {grip}", { ...tune }), w, "note", "garage-parts");
+    para(T("Mastery {mastery} · Driver {trait}", { ...tune }), w, "note", "garage-mastery");
+    para(T("Drive farther and finish runs to improve your parts. Finish three different Journey stages to earn a driver trait."), w, "note");
+  }, { spacing: 3, width: w });
+  backButton(w);
+}
+
+const DEFAULT_TRACK = "HW1-304132303132";
+let trackSection = 0;
+let trackDraft = "";
+function openEditor(): void {
+  trackSection = 0;
+  trackDraft = settings.trackCode ?? DEFAULT_TRACK;
+  openPage("editor");
+}
+function editorScreen(w: number): void {
+  const code = settings.trackCode ?? DEFAULT_TRACK;
+  const sections = Rules.decodeTrack(code)!;
+  const current = sections[trackSection]!;
+  const change = (height: number, items: number): void => {
+    sections[trackSection] = { height: Math.max(-3, Math.min(3, height)), items };
+    trackDraft = Rules.encodeTrack(sections);
+    platform.setSetting("trackCode", trackDraft);
+  };
+  heading("h1", T("Track editor"), w, "editor-title");
+  ui.widget(T("Track profile"), {
+    role: "image", size: { width: w, height: 65 },
+    draw: (r, style) => {
+      const points = [0, ...sections.map((s) => s.height), 0];
+      const line = draw.line;
+      for (let i = 1; i < points.length; i++) {
+        const dx = r.width / (points.length - 1), dy = r.height / 8;
+        const x = r.x + i * dx, y = r.y + r.height / 2 - points[i]! * dy;
+        line(x - dx, r.y + r.height / 2 - points[i - 1]! * dy, x, y, style.colors.text, 2 * style.scale);
+        if (i === trackSection + 1) draw.circle(x, y, 5 * style.scale, style.colors.text);
+      }
+    },
+  });
+  flow("editor-sections", sections.map((_, i) => ({
+    id: `editor-section-${i}`, text: String(i + 1), style: i === trackSection ? "btn-done" : "btn-small", act: () => { trackSection = i; click(); },
+  })), w);
+  para(T("Section {n} · Height {height} m", { n: trackSection + 1, height: current.height * 4 }), w, "note", "section-height");
+  flow("editor-shape", [
+    { id: "editor-lower", text: T("Lower"), style: "btn-small", disabled: current.height === -3, act: () => change(current.height - 1, current.items) },
+    { id: "editor-raise", text: T("Raise"), style: "btn-small", disabled: current.height === 3, act: () => change(current.height + 1, current.items) },
+    { id: "editor-can", text: `${T("Fuel can")}${current.items & 1 ? " ✓" : ""}`, style: "btn-small", act: () => change(current.height, current.items ^ 1) },
+    { id: "editor-jump", text: `${T("Jump")}${current.items & 2 ? " ✓" : ""}`, style: "btn-small", act: () => change(current.height, current.items ^ 2) },
+  ], w);
+  trackDraft = ui.textField("editor-code", trackDraft, { width: w, maxChars: 16, placeholder: T("Track code") });
+  const imported = Rules.decodeTrack(trackDraft);
+  flow("editor-actions", [
+    { id: "editor-drive", text: T("Drive"), style: "btn-primary", act: () => startCustomTrack(code) },
+    { id: "editor-copy", text: T("Copy code"), style: "btn-small", act: () => copyTrack(code) },
+    { id: "editor-load", text: T("Load code"), style: "btn-small", disabled: !imported,
+      act: () => { if (imported) platform.setSetting("trackCode", Rules.encodeTrack(imported)); } },
+    { id: "btn-back", text: T("← Back"), style: "btn-small", act: backToTitle },
+  ], w);
+}
+
 // ------------------------------------------------------------------ mode setup
-const MODE_TITLES: Record<Mode, string> = { journey: N("Journey"), learn: N("Learn"), daily: N("Daily challenge"), practice: N("Practice"), challenge: N("Challenge") };
+const MODE_TITLES: Record<Mode, string> = { journey: N("Journey"), learn: N("Learn"), daily: N("Daily challenge"), practice: N("Practice"), challenge: N("Challenge"), cup: N("Trophy road") };
 interface Level { label: string; done?: boolean; locked?: boolean; act: () => void }
 function levelsFor(mode: Mode): Level[] {
   const p = progress();
@@ -236,14 +318,22 @@ function levelsFor(mode: Mode): Level[] {
       const d = dailyContent();
       return [{ label: T("{name} — ranked", { name: dailyLabel(d)() }), act: () => startDaily(d) }];
     }
-    case "practice": return [N("Easy hills"), N("Rolling hills"), N("Steep hills"), N("Wild hills")].map((label, i) => ({ label: T(label), act: () => startPractice(i) }));
+    case "practice": return [N("Easy hills"), N("Rolling hills"), N("Steep hills"), N("Wild hills"), N("Stunt trail")].map((label, i) => ({ label: T(label), act: () => startPractice(i) }));
     case "challenge": return Content.CHALLENGES.map((c, i) => ({ label: T("{name} — {desc}", { name: T(c.name), desc: T(c.desc) }), act: () => startChallenge(i) }));
+    case "cup": return Cup.CUP_TRACKS.map((track, i) => {
+      const name = T("Stage {n}", { n: i + 1 });
+      const time = p.cupRoad[track.id];
+      const locked = i > 0 && !p.cupRoad[Cup.CUP_TRACKS[i - 1]!.id];
+      return { label: time ? `${name} · ${formatCupTime(time)}` : name, done: !!time, locked, act: () => startCupTrack(i) };
+    });
   }
 }
 function setupScreen(w: number, L: Layout): void {
   const mode = app.setupMode;
   heading("h1", T(MODE_TITLES[mode]), w, "setup-h");
   if (mode === "daily") para(T("One shared course per day — the same hills for everyone."), w, "tagline", "setup-sub");
+  else if (mode !== "learn") para(T(VEHICLE_NAMES[garageVehicle()]), w, "tagline", "setup-vehicle");
+  if (mode === "cup") para(T("Finish the trophy road to unlock the ranked cup."), w, "note", "cup-road-note");
   const levels = levelsFor(mode);
   const list = (): void => {
     const r = ui.column("level-list", () => levels.forEach((lv, i) => {
@@ -257,6 +347,12 @@ function setupScreen(w: number, L: Layout): void {
   const tall = (lastSize.get("level-list") ?? 0) > maxH;
   if (tall) ui.scrollArea("level-scroll", { width: w, height: maxH }, list, frame().frame - app.openedFrame <= 5 ? { scrollTo: { top: 0 } } : undefined);
   else list();
+  if (mode === "cup") {
+    const ready = cupRoadComplete();
+    if (ready) para(T("Your combined time ranks against drivers in the same vehicle."), w, "note", "cup-rank-note");
+    button({ id: "btn-cup-ranked", text: T("Ranked cup"), style: "btn-primary", disabled: !ready, act: startRankedCup }, w);
+    button({ id: "btn-cup-board", text: T("Cup leaderboard"), style: "btn-small", act: () => showLeaderboard(garageVehicle()) }, w);
+  }
   backButton(w);
 }
 
@@ -315,7 +411,8 @@ function helpScreen(w: number): void {
   backButton(w);
 }
 function leaderboardScreen(w: number): void {
-  heading("h1", T("Leaderboards"), w, "lb-h");
+  heading("h1", app.cupBoard ? T("Cup leaderboard") : T("Leaderboards"), w, "lb-h");
+  if (app.cupBoard) para(T(VEHICLE_NAMES[app.cupBoard]), w, "note", "lb-vehicle");
   const b = app.board;
   if (!b || b.loading) para(T("Loading…"), w, "note", "lb-note");
   else if (!b.entries) para(T("Leaderboard is unavailable right now."), w, "note", "lb-note");
@@ -323,7 +420,7 @@ function leaderboardScreen(w: number): void {
   else {
     ui.column("lb-list", () => b.entries!.forEach((e, i) => {
       const name = (e as { daily?: boolean }).daily ? T("Daily {date}", { date: e.name }) : e.name || T("player");
-      para(`${i + 1}. ${name} — ${e.score}`, w - 8, e.me ? "board-me" : "board", `lb-${i}`);
+      para(`${i + 1}. ${name} — ${app.cupBoard ? formatCupTime(e.score) : e.score}`, w - 8, e.me ? "board-me" : "board", `lb-${i}`);
     }), { spacing: 4, width: w });
   }
   backButton(w);
@@ -344,6 +441,7 @@ function gameScreen(L: Layout): void {
   if (app.phase === "paused") { pausePanel(L); return; }
   if (app.phase === "results" || app.phase === "resolving") { if (app.results) resultsPanel(L); return; }
   hudTop(L);
+  landingGuide(L);
   const trayH = tray(L);
   const hint = coachHint();
   if (hint) {
@@ -375,7 +473,9 @@ function hudTop(L: Layout): void {
   const gap = L.phone ? 8 : 12;
   const fuelW = L.phone ? 56 : 90;
   const score = String(Rules.scoreBreakdown(st).total);
-  const scoreW = Math.max(36, textWidth(score, "hud-score"), textWidth(T("SCORE"), "hud-label"));
+  const timed = st.maxTicks < Rules.MAX_TICKS;
+  const secondsLeft = timed ? Math.max(0, Math.ceil((st.maxTicks - st.tick) / Rules.TICK_RATE)) : 0;
+  const scoreW = Math.max(36, textWidth(score, "hud-score"), textWidth(T("SCORE"), "hud-label"), timed ? textWidth(String(secondsLeft), "hud-score") : 0);
   const fuelColW = Math.max(fuelW, textWidth(T("FUEL"), "hud-label"));
   const showMirror = !L.phone && !L.shortLand && !!app.mirror;
   const mirrorW = showMirror ? textWidth(app.mirror, "hud-mirror") : 0;
@@ -398,8 +498,42 @@ function hudTop(L: Layout): void {
     ui.column("hud-score", () => {
       ui.style(__l10nStyle("hud-label")).label(T("SCORE"));
       ui.style(__l10nStyle("hud-score")).id("hud-score-value").label(score);
+      if (timed) clockReadout(secondsLeft, scoreW);
     }, { spacing: 3, align: "end", width: scoreW });
   }, { spacing: gap, align: "center", width: L.lw - 2 * padX }));
+  const stunt = st.stunts;
+  if (st.race) {
+    const rivals = st.race.rivals.filter((rival) => !rival.terminalReason);
+    const place = 1 + rivals.filter((rival) => rival.vehicle.x > st.vehicle.x).length;
+    ui.place("hud-race", { anchor: "top-start", x: padX, y: padY + 52 }, () => {
+      ui.style(__l10nStyle("hud-obj")).id("race-position").label(T("Race position {place}/{remaining}", { place, remaining: 1 + rivals.length }));
+    });
+  }
+  if (stunt) {
+    const cleared = stunt.jumps.length;
+    const jumps = Rules.courseJumps(st);
+    const jump = jumps.find(({ x }) => x >= st.vehicle.x);
+    const jumpName = jump?.kind === "ridge" ? T("Ridge jump") : T("Ravine jump");
+    ui.place("hud-stunt", { anchor: "top-end", x: -padX, y: padY + 52 }, () => ui.column("hud-stunt-controls", () => {
+      button({ id: "btn-boost", text: T("Boost {n}/2", { n: stunt.boost }), style: "btn-small",
+        disabled: !stunt.boost || stunt.boostTicks > 0 || app.phase !== "active", act: queueBoost }, null);
+      if (jump) ui.style(__l10nStyle("hud-obj")).label(`${jumpName} · ${Math.ceil(jump.x - st.vehicle.x)} m`);
+      ui.style(__l10nStyle("hud-obj")).label(T("Stunts {n}/{total} · Tricks {score}", { n: cleared, total: jumps.length, score: stunt.trickScore }));
+    }, { align: "end", spacing: 3 }));
+  }
+}
+/** Whole seconds left on a capped run (Sprinter). Digits only — no new string.
+ * Amber from 8, red from 3. Normal modes leave maxTicks at the five-minute cap
+ * and draw nothing here. */
+function clockReadout(left: number, w: number): void {
+  const color = left <= 3 ? "#d84e2e" : left <= 8 ? "#f2c14e" : "#f0f4ee";
+  ui.widget(String(left), {
+    role: "meter", size: { width: w, height: 22 }, value: left, min: 0, max: 14,
+    draw: (r, ws) => {
+      const size = 20 * ws.scale * ui.preferences().textScale;
+      draw.text(String(left), r.x + r.width, r.y, __l10nDrawOptions({ size, color: ws.highContrast ? "#ffffff" : color, align: "end", weight: "700" }));
+    },
+  });
 }
 function pauseButton(): void {
   // The ❚❚ button (ui.js buildHud): two drawn bars, named "Pause".
@@ -432,6 +566,46 @@ function courseTrack(w: number): void {
     },
   });
 }
+/** Signed nose-versus-slope while the hop is long enough to correct, else null.
+ * Positive means the nose is high: tilt forward (the right-hand pedal). */
+function pitchError(st: State | undefined): number | null {
+  if (!st) return null;
+  const v = st.vehicle;
+  if (v.grounded || st.airTime <= 0.12) return null;
+  const ahead = st.terrain.slope(v.x + Math.max(2, v.vx * 0.4));
+  let err = v.angle - ahead;
+  while (err > Math.PI) err -= Math.PI * 2;
+  while (err < -Math.PI) err += Math.PI * 2;
+  return err;
+}
+/** While airborne, a wordless meter: the centre tick is the slope ahead, and the
+ * marker slides with the nose. Right of centre means the nose is high (tilt
+ * forward). Green inside a smooth landing, red past a crash angle. The place
+ * of the marker is the signal; the colour repeats it. No animation, so reduced
+ * motion still shows it. The name is the existing air hint — no new string. */
+function landingGuide(L: Layout): void {
+  const err = pitchError(app.session?.state);
+  if (err == null) return;
+  const abs = Math.abs(err);
+  const color = abs < 0.18 ? "#4ed88a" : abs > 0.85 ? "#d84e2e" : "#f2c14e";
+  const t = Math.max(-1, Math.min(1, err / 0.7));
+  const w = Math.min(220, L.lw * 0.55);
+  const y = L.phone ? 78 : L.shortLand ? 52 : 64;
+  ui.place("landing", { anchor: "top", y }, () => {
+    ui.widget(T("In the air: TILT ◀ ▶ to match the slope"), {
+      role: "meter", size: { width: w, height: 18 }, value: Math.round(50 + t * 50), min: 0, max: 100,
+      draw: (r, ws) => {
+        const k = ws.scale, cy = r.y + r.height / 2, tw = r.width - 8 * k, x0 = r.x + 4 * k;
+        draw.roundRect(x0, cy - 3 * k, tw, 6 * k, 3, ws.highContrast ? "#ffffff66" : "#ffffff38");
+        const mid = x0 + tw * 0.5;
+        draw.rect(mid - k, cy - 7 * k, 2 * k, 14 * k, "#f0f4ee");
+        const mx = x0 + tw * (0.5 + t * 0.45);
+        draw.circle(mx, cy, 7 * k, "#1c2a22");
+        draw.circle(mx, cy, 5 * k, color);
+      },
+    });
+  });
+}
 /** The FUEL bar (role meter), red under 25 %; a colour-vision palette recolours it (style.css). */
 function fuelMeter(w: number): void {
   const v = app.session!.state.vehicle;
@@ -456,7 +630,9 @@ function tray(L: Layout): number {
   const pad = L.desktop ? 24 : L.shortLand ? 10 : 12;
   const maxW = L.desktop ? 200 : 160;
   const groups: [Pedal, Pedal][] = settings.leftHanded ? [["throttle", "tiltR"], ["tiltL", "brake"]] : [["tiltL", "brake"], ["throttle", "tiltR"]];
-  const highlight = app.coach?.highlight ?? null;
+  const err = pitchError(app.session?.state);
+  const correction: Pedal | null = err == null || Math.abs(err) < 0.18 ? null : err > 0 ? "tiltR" : "tiltL";
+  const highlight = correction ?? app.coach?.highlight ?? null;
   const t = frame().time;
   const build = (list: Pedal[]): void => {
     for (const p of list) {
@@ -529,13 +705,21 @@ const END_REASONS: Record<string, { title: string; text: string | null }> = {
   out_of_fuel: { title: N("Out of fuel"), text: N("The tank ran dry. Ease off the gas on descents and grab the yellow fuel cans.") },
   timeout: { title: N("Out of time"), text: N("The clock ran out before the flag. Keep the gas down on the flats.") },
   abandoned: { title: N("Run abandoned"), text: null },
+  eliminated: { title: N("Eliminated at checkpoint"), text: null },
+  race_lost: { title: N("A rival finished first"), text: null },
 };
 function resultsPanel(L: Layout): void {
   const r = app.results!;
   overlay(T("Results"), L, (w) => {
     heading("h1", r.won ? T("Finished!") : T("Run over"), w, "results-h");
     if (r.isDaily) para(T("Daily challenge"), w, "tagline", "results-sub");
+    if (app.session?.state.vehicleId) para(T(VEHICLE_NAMES[app.session.state.vehicleId]), w, "note", "results-vehicle");
     if (r.won) para(T("{stage} complete", { stage: r.stageName() }), w, "note", "results-stage");
+    if (r.cupMs !== null) para(T("Finish time {time}", { time: formatCupTime(r.cupMs) }), w, "note", "results-cup-time");
+    if (r.cupTotal !== null) {
+      para(app.meta?.rankedCup ? T("Ranked cup complete") : T("Trophy road complete"), w, "tagline", "results-cup-complete");
+      para(T("Combined time {time}", { time: formatCupTime(r.cupTotal) }), w, "note", "results-cup-total");
+    }
     const bd = r.breakdown;
     dl("score-table", [
       [T("Distance"), String(bd.distance)],
@@ -545,6 +729,7 @@ function resultsPanel(L: Layout): void {
       [T("Fuel cans"), String(bd.canBonus)],
       [T("Fuel bonus"), String(bd.fuelBonus)],
       [T("Time bonus"), String(bd.timeBonus)],
+      ...(bd.trickBonus === undefined ? [] : [[T("Tricks"), String(bd.trickBonus)] as [string, string], [T("Stunts"), String(bd.stuntBonus)] as [string, string]]),
       [T("Total"), String(bd.total), true],
     ], w);
     if (r.newAchievements.length) para(T("Achievements: {names}", { names: r.newAchievements.map((n) => T(n)).join(", ") }), w, "achievements", "results-ach");
@@ -559,7 +744,7 @@ function resultsPanel(L: Layout): void {
     }
     const row: Btn[] = [];
     if (r.nextLabel) row.push({ id: "btn-next", text: T(r.nextLabel), style: "btn-primary", act: nextLevel });
-    row.push({ id: "btn-retry", text: r.won ? T("Restart") : T("Try again"), style: r.nextLabel ? "btn" : "btn-primary", act: restartLevel });
+    if (!app.meta?.rankedCup || !r.won) row.push({ id: "btn-retry", text: r.won ? T("Restart") : T("Try again"), style: r.nextLabel ? "btn" : "btn-primary", act: restartLevel });
     row.push({ id: "btn-quit", text: T("Quit to title"), style: "btn-danger", act: () => quitToTitle() });
     flow("results-btns", row, w);
   }, () => { app.openedFrame = frame().frame; /* the results stay until a choice is made */ });

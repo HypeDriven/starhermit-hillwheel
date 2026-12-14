@@ -1,0 +1,59 @@
+# Casual player, about two minutes: reads How to play, drives the lesson, opens Practice, pauses, leaves.
+# Hold is one sim step per frame. Countdown is 204 frames from the lesson text.
+# Gas-only hops on lesson 1 are driving ticks 160–228 and 362–456.
+# viewport 1280x800@1
+until 300 Hillwheel
+frames 40
+save 01-title
+click =How to play
+until 120 Balance
+frames 20
+save 02-help
+click =← Back
+until 120 Quick play
+frames 15
+click =Quick play — learn the basics
+until 250 Hold
+frames 30
+save 03-lesson
+hold KeyW
+frames 250
+save 04-going
+frames 120
+save 05-air
+frames 200
+save 06-crest
+# The hint and the marker say the nose is high: → noses it down, gas stays held.
+key ArrowRight 24
+repeat 1400 until Total
+  frames 40
+end
+release KeyW
+frames 20
+save 07-results
+click =Quit to title
+until 180 Hillwheel
+frames 15
+save 08-title
+click Practice.
+until 120 Easy hills
+frames 15
+save 09-practice
+click =Easy hills
+until 250 m to the flag
+frames 30
+save 10-practice-start
+hold KeyW
+frames 360
+save 11-practice-drive
+frames 240
+save 12-practice-more
+release KeyW
+key Escape 2
+until 80 Paused
+frames 15
+save 13-paused
+click =Quit to title
+until 180 Quick play
+frames 15
+save 14-done

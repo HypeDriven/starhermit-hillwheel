@@ -1,0 +1,37 @@
+until 300 Hillwheel
+frames 120
+click =Cups
+until 90 =Trophy road
+expect Stage 2 🔒
+expect Stage 3 🔒
+frames 12
+click =Stage 1
+until 200 m to the flag
+hold KeyW
+until 1500 =Finished!
+release KeyW
+until 100 Finish time
+frames 12
+click =Next stage
+until 200 m to the flag
+hold KeyW
+until 1500 =Finished!
+release KeyW
+until 100 Finish time
+frames 12
+click =Next stage
+until 200 m to the flag
+hold KeyW
+until 1500 =Finished!
+release KeyW
+until 100 Trophy road complete
+expect Combined time
+save trophy-road-complete
+frames 12
+click =Quit to title
+until 100 Hillwheel
+frames 12
+click =Cups
+until 100 Your combined time ranks
+expect =Ranked cup
+save ranked-cup-unlocked

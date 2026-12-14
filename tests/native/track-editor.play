@@ -1,0 +1,15 @@
+until 300 Hillwheel
+frames 150
+click =Track editor
+until 60 Section 1
+click =Raise
+until 60 Height 4 m
+click =Fuel can
+until 60 Fuel can ✓
+click =Jump
+until 60 Jump ✓
+save track-editor
+click =Drive
+until 120 336 m to the flag
+expect Ridge jump
+save custom-track

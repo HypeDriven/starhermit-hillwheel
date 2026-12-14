@@ -27,6 +27,7 @@ import {
 import { saves, settings as store } from "starhermit:storage";
 import type { ImageBitmap } from "starhermit:canvas";
 import * as P from "../progress.js";
+import type { CupRecord, Tuning, VehicleId } from "./game.ts";
 
 export interface Progress {
   stagesCompleted: Record<string, number>;
@@ -36,9 +37,12 @@ export interface Progress {
   totalDistance: number;
   runsPlayed: number;
   dailyBest: Record<string, number>;
+  cupRoad: Record<string, number>;
+  vehicleDistance: Partial<Record<VehicleId, number>>;
+  vehicleFinishes: Partial<Record<VehicleId, number>>;
 }
 export type Palette = "default" | "deuteranopia" | "protanopia" | "tritanopia";
-export interface Settings { leftHanded: boolean; holdToDrive: boolean; palette: Palette; telemetryConsent: boolean }
+export interface Settings { leftHanded: boolean; holdToDrive: boolean; palette: Palette; telemetryConsent: boolean; vehicleId: VehicleId; trackCode?: string }
 const Prog = P as unknown as {
   normalize(raw: unknown): Progress;
   merge(a: unknown, b: unknown): Progress;
@@ -46,6 +50,7 @@ const Prog = P as unknown as {
   readForeign(text: string | null): { progress: Progress; settings: Partial<Settings> } | null;
   PALETTES: Palette[];
   DEFAULT_SETTINGS: Settings;
+  tuning(progress: Progress, id: VehicleId): Tuning;
 };
 export const PALETTES = Prog.PALETTES;
 
@@ -59,6 +64,7 @@ function merged(): void { for (const fn of mergedListeners) fn(); }
 
 /** The live progress document (runs update it in place, then saveNow()). */
 export function progress(): Progress { return live; }
+export function tuning(id: VehicleId): Tuning { return Prog.tuning(live, id); }
 /** Saves the progress (device at once, the account debounced by the runtime). */
 export function saveNow(opts: { replaceForeign?: boolean } = {}): void {
   try { saves.save(live as unknown as JsonValue, { schema: 1, ...opts }); }
@@ -108,7 +114,7 @@ export function flush(): void { void saves.flush().catch(() => undefined); }
 // --- the game's options ---------------------------------------------------------------
 export const settings: Settings = { ...Prog.DEFAULT_SETTINGS };
 type Key = keyof Settings;
-const KEYS: Key[] = ["leftHanded", "holdToDrive", "palette", "telemetryConsent"];
+const KEYS: Key[] = ["leftHanded", "holdToDrive", "palette", "telemetryConsent", "vehicleId", "trackCode"];
 const settingsListeners = new Set<() => void>();
 export function onSettingsChange(fn: () => void): void { settingsListeners.add(fn); }
 function settingsChanged(): void { for (const fn of settingsListeners) fn(); }
@@ -179,6 +185,7 @@ export function signedIn(): boolean { return !!player(); }
 export function displayName(): string { return player()?.displayName ?? ""; }
 let invite: string | null = null;
 let avatarImage: ImageBitmap | null = null;
+const boards = new Map<string, Leaderboard>();
 /** The invite link, fetched ahead so a button press can copy it at once. */
 export function inviteLink(): string | null { return player() ? invite : null; }
 /** The signed-in player's avatar once loaded, else null. */
@@ -186,7 +193,7 @@ export function avatarBitmap(): ImageBitmap | null { return player() ? avatarIma
 function refreshPlayer(): void {
   invite = null;
   avatarImage = null;
-  board = undefined;
+  boards.clear();
   const me = player();
   if (!me) return;
   fetchInviteLink().then((u) => { invite = u; }, () => { invite = null; });
@@ -202,18 +209,18 @@ export function nowMs(): number {
 export function todayUTC(): string { return new Date(nowMs()).toISOString().slice(0, 10); }
 
 // --- leaderboards --------------------------------------------------------------------------
-let board: Leaderboard | null | undefined;
-async function highScoreBoard(): Promise<Leaderboard | null> {
-  if (board !== undefined) return board;
+async function findBoard(key: string): Promise<Leaderboard | undefined> {
+  const cached = boards.get(key);
+  if (cached) return cached;
   const list = await leaderboards.list();
-  board = list.find((b) => b.key === "high-score") ?? list[0] ?? null;
-  return board;
+  for (const item of list) boards.set(item.key, item);
+  return boards.get(key);
 }
 export interface BoardEntry { name: string; score: number; me: boolean }
 /** The game's board, top 20 (guests read it too); null when there is none or it cannot be read. */
-export async function readBoard(): Promise<BoardEntry[] | null> {
+export async function readBoard(key = "high-score"): Promise<BoardEntry[] | null> {
   try {
-    const b = await highScoreBoard();
+    const b = await findBoard(key);
     if (!b) return null;
     const r = await leaderboards.entries(b.id, { pageSize: 20 });
     const meId = player()?.userId;
@@ -226,6 +233,17 @@ export async function postLeaderboard(total: number): Promise<{ posted: boolean;
   if (!player()) return { posted: false, rank: null };
   try {
     const r = await leaderboards.submitScore("high-score", Math.max(0, Math.round(total)));
+    return { posted: r.accepted, rank: r.rank };
+  } catch { return { posted: false, rank: null }; }
+}
+
+export async function postCup(vehicle: VehicleId, tracks: CupRecord[], milliseconds: number): Promise<{ posted: boolean; rank: number | null }> {
+  if (!player()) return { posted: false, rank: null };
+  try {
+    const r = await leaderboards.submitScore(`cup-${vehicle}`, {
+      score: milliseconds,
+      evidence: { tracks: tracks.map(({ ticks, input }) => ({ ticks, input })) },
+    });
     return { posted: r.accepted, rank: r.rank };
   } catch { return { posted: false, rank: null }; }
 }

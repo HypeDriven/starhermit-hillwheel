@@ -1,0 +1,37 @@
+# First-timer phone: lesson (win), then Sprinter challenge (lose by dawdling, then retry).
+# viewport 390x844
+until 300 Hillwheel
+frames 40
+save 01-title
+touch =Quick play — learn the basics
+until 250 Hold GAS
+frames 40
+save 02-lesson
+swipe 60% 94% 62% 94% 127
+save 03-roll
+swipe 60% 94% 62% 94% 103
+save 04-crest
+swipe 84% 94% 86% 94% 14
+save 05-tilt
+repeat 1600 until Total
+  swipe 60% 94% 62% 94% 80
+end
+frames 25
+save 06-results
+touch =Quit to title
+until 180 Hillwheel
+frames 20
+touch Challenge
+until 60 Sprinter
+frames 10
+save 07-challenges
+touch Sprinter
+until 120 m to the flag
+frames 20
+save 08-sprinter-start
+frames 400
+save 09-sprinter-idle
+frames 1200
+save 10-sprinter-end
+frames 30
+save 11-after

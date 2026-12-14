@@ -34,7 +34,7 @@ import {
 import { GPUParticleEmitter } from "starhermit:particles";
 import { frame } from "starhermit:engine";
 import { OffscreenCanvas, type OffscreenCanvasRenderingContext2D } from "starhermit:canvas";
-import { Content, Rules, type State, type Theme, type Vehicle } from "./game.ts";
+import { Content, Rules, type State, type Theme, type Vehicle, type VehicleId } from "./game.ts";
 import type { Look } from "./quality.ts";
 
 const PI = Math.PI;
@@ -93,6 +93,9 @@ sun.position.copy(SUN_DIR).multiplyScalar(120);
 }
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.03;
+// Contact-hardening sun shadows (host API 1.58): sharp where a wheel or tree
+// meets the hill, softer farther along the light. The level caps the tap count.
+sun.shadow.penumbra = { angle: 0.53 };
 const hemi = new HemisphereLight(0xbfd8e8, 0x6a7a5a, 0.9);
 scene.add(sun, sun.target, hemi);
 scene.fog = new Fog(0xcfe8d8, 90, 620);
@@ -277,7 +280,8 @@ interface FlagView { group: Group; mat: MeshStandardMaterial | MeshLambertMateri
 interface Level {
   group: Group; ground: Mesh; casters: Object3D[]; receivers: Object3D[];
   state: State; themeId: string; seed: number;
-  cans: CanView[]; flags: FlagView[]; cloths: Mesh[]; vehicle: Group; wheels: Group[];
+  cans: CanView[]; flags: FlagView[]; cloths: Mesh[]; vehicle: Group; wheels: Group[]; stuntRocks: Mesh[];
+  rivals: { group: Group; wheels: Group[] }[];
 }
 let level: Level | null = null;
 let particles: { dust: GPUParticleEmitter; bursts: GPUParticleEmitter } | null = null;
@@ -501,10 +505,16 @@ export function loadLevel(state: State, themeId: string, seed: number): void {
   });
 
   // Vehicle.
-  const vehicle = buildVehicle();
+  const vehicle = buildVehicle(state.vehicleId ?? "buggy");
   group.add(vehicle.group);
   vehicle.group.traverse((o) => { if ((o as Mesh).geometry) casters.push(o); });
   vehicle.group.movable = true; // it moves every frame: never cached
+  const rivals = (state.race?.rivals ?? []).map((_, i) => {
+    const model = buildVehicle("buggy", RIVAL_COLORS[i]);
+    model.group.movable = true;
+    group.add(model.group);
+    return model;
+  });
 
   // Fuel cans: glossy jerry cans with a soft halo so they read from far away.
   const canBody = new RoundedBoxGeometry(0.62, 0.82, 0.34, 2, 0.07);
@@ -548,6 +558,23 @@ export function loadLevel(state: State, themeId: string, seed: number): void {
     cloths.push(flag);
     return { group: g, mat };
   });
+  const stuntRocks = state.stunts && !state.trackCode ? Rules.STUNT_ROCKS.map((x) => {
+    const rock = new Mesh(new IcosahedronGeometry(1.25, 0), lit({ color: 0xd87e53, roughness: 0.92 }));
+    rock.position.set(x, terrain.height(x), 0);
+    casters.push(rock);
+    group.add(rock);
+    return rock;
+  }) : [];
+  if (state.stunts) for (const { x } of Rules.courseJumps(state)) {
+    const gateMat = lit({ color: 0x56cbeb, roughness: 0.47 });
+    const gate = new Group();
+    const pole = new Mesh(flagPole, gateMat); pole.position.z = -1.25;
+    const banner = new Mesh(new BoxGeometry(0.18, 0.35, 2.5), gateMat); banner.position.y = 1.8;
+    const front = new Mesh(flagPole, gateMat); front.position.z = 1.25;
+    gate.add(pole, banner, front);
+    gate.position.set(x, terrain.height(x) + 2, 0);
+    group.add(gate);
+  }
   const goal = new Group();
   const gp = new Mesh(flagPole, poleMat);
   const gtop = new Mesh(knob, knobMat); gtop.position.y = 2.05;
@@ -659,7 +686,7 @@ export function loadLevel(state: State, themeId: string, seed: number): void {
   // Still scenery (host API 1.49): cached in shadow maps from the first frame, skipped by the sync.
   ground.movable = false;
   for (const o of still) o.movable = false;
-  level = { group, ground, casters, receivers, state, themeId, seed, cans, flags, cloths, vehicle: vehicle.group, wheels: vehicle.wheels };
+  level = { group, ground, casters, receivers, state, themeId, seed, cans, flags, cloths, vehicle: vehicle.group, wheels: vehicle.wheels, stuntRocks, rivals };
   applyTheme(t);
   applyShadowFlags();
   scene.add(group);
@@ -684,61 +711,98 @@ function applyShadowFlags(): void {
 }
 
 /** render.js _buildVehicle: rounded buggy with roll cage, driver, spoked wheels and lights. */
-function buildVehicle(): { group: Group; wheels: Group[] } {
+const RIVAL_COLORS = [0x467bce, 0x3f9b68, 0xdaa443];
+function buildVehicle(id: VehicleId, paintColor?: number): { group: Group; wheels: Group[] } {
   const group = new Group();
-  const paint = lit({ color: 0xc83a22, roughness: 0.38, metalness: 0.2 }, { clearcoat: 1, clearcoatRoughness: 0.15 }, 0.6);
+  const color = paintColor ?? { buggy: 0xc83a22, bike: 0x1faca3, truck: 0xd28a2c, racer: 0x6b75d6 }[id];
+  const paint = lit({ color, roughness: 0.38, metalness: 0.2 }, { clearcoat: 1, clearcoatRoughness: 0.15 }, 0.6);
   const dark = lit({ color: 0x2e3a44, roughness: 0.45, metalness: 0.5 }, undefined, 0.6);
   const tube = lit({ color: 0x3a4148, roughness: 0.3, metalness: 0.85 }, undefined, 1);
   const helmetMat = lit({ color: 0x2f6fb0, roughness: 0.3 }, { clearcoat: 1, clearcoatRoughness: 0.1 }, 1);
   const stripe = lit({ color: 0x1f2830, roughness: 0.4 });
   const visor = lit({ color: 0x14181e, roughness: 0.1, metalness: 0.4 }, { clearcoat: 1, clearcoatRoughness: 0 }, 1.2);
 
-  const chassis = new Mesh(new RoundedBoxGeometry(2.2, 0.46, 1.1, 2, 0.12), paint);
-  chassis.position.y = 0.3;
-  const hood = new Mesh(new RoundedBoxGeometry(0.8, 0.22, 1.0, 2, 0.08), paint);
-  hood.position.set(0.72, 0.56, 0); hood.rotation.z = -0.22;
-  const stripeGeo = new BoxGeometry(1.7, 0.08, 0.02);
-  const stripeF = new Mesh(stripeGeo, stripe); stripeF.position.set(0, 0.34, 0.56);
-  const stripeB = new Mesh(stripeGeo, stripe); stripeB.position.set(0, 0.34, -0.56);
-  const seat = new Mesh(new RoundedBoxGeometry(0.55, 0.36, 0.72, 2, 0.08), dark);
-  seat.position.set(-0.45, 0.66, 0);
-  const helmet = new Mesh(new SphereGeometry(0.24, seg(16), seg(12, 4)), helmetMat);
-  helmet.position.set(-0.2, 1.0, 0);
-  const vis = new Mesh(new RoundedBoxGeometry(0.1, 0.13, 0.3, 1, 0.04), visor);
-  vis.position.set(0.02, 1.01, 0);
-  const body = new Mesh(new CylinderGeometry(0.2, 0.24, 0.4, 10), dark);
-  body.position.set(-0.25, 0.72, 0);
-  // Roll cage: two hoops across the car joined by a top bar.
-  const hoopGeo = new TorusGeometry(0.5, 0.045, 6, 18, PI);
-  const hoopA = new Mesh(hoopGeo, tube); hoopA.rotation.y = PI / 2; hoopA.position.set(-0.7, 0.55, 0);
-  const hoopB = new Mesh(hoopGeo, tube); hoopB.rotation.y = PI / 2; hoopB.position.set(0.15, 0.5, 0); hoopB.scale.set(1, 0.95, 1);
-  const bar = new Mesh(new CylinderGeometry(0.04, 0.04, 0.9, 6), tube); bar.rotation.z = PI / 2 - 0.06; bar.position.set(-0.28, 1.03, 0);
-  // Lights: HDR emissive so bloom gives them a glow.
-  const headMat = new MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff1c8, emissiveIntensity: 3.2 });
-  const tailMat = new MeshStandardMaterial({ color: 0x661010, emissive: 0xff2a1a, emissiveIntensity: 2.2 });
-  const lampGeo = new BoxGeometry(0.06, 0.12, 0.2);
-  const headF = new Mesh(lampGeo, headMat); headF.position.set(1.11, 0.4, 0.34);
-  const headB = new Mesh(lampGeo, headMat); headB.position.set(1.11, 0.4, -0.34);
-  const tail = new Mesh(lampGeo, tailMat); tail.position.set(-1.11, 0.4, 0.34);
-  const exhaust = new Mesh(new CylinderGeometry(0.06, 0.07, 0.4, 8), tube);
-  exhaust.rotation.z = PI / 2; exhaust.position.set(-1.15, 0.18, -0.3);
-  group.add(chassis, hood, stripeF, stripeB, seat, body, helmet, vis, hoopA, hoopB, bar, headF, headB, tail, exhaust);
+  if (id === "buggy") {
+    const chassis = new Mesh(new RoundedBoxGeometry(2.2, 0.46, 1.1, 2, 0.12), paint);
+    chassis.position.y = 0.3;
+    const hood = new Mesh(new RoundedBoxGeometry(0.8, 0.22, 1.0, 2, 0.08), paint);
+    hood.position.set(0.72, 0.56, 0); hood.rotation.z = -0.22;
+    const stripeGeo = new BoxGeometry(1.7, 0.08, 0.02);
+    const stripeF = new Mesh(stripeGeo, stripe); stripeF.position.set(0, 0.34, 0.56);
+    const stripeB = new Mesh(stripeGeo, stripe); stripeB.position.set(0, 0.34, -0.56);
+    const seat = new Mesh(new RoundedBoxGeometry(0.55, 0.36, 0.72, 2, 0.08), dark);
+    seat.position.set(-0.45, 0.66, 0);
+    const helmet = new Mesh(new SphereGeometry(0.24, seg(16), seg(12, 4)), helmetMat);
+    helmet.position.set(-0.2, 1.0, 0);
+    const vis = new Mesh(new RoundedBoxGeometry(0.1, 0.13, 0.3, 1, 0.04), visor);
+    vis.position.set(0.02, 1.01, 0);
+    const body = new Mesh(new CylinderGeometry(0.2, 0.24, 0.4, 10), dark);
+    body.position.set(-0.25, 0.72, 0);
+    // Roll cage: two hoops across the car joined by a top bar.
+    const hoopGeo = new TorusGeometry(0.5, 0.045, 6, 18, PI);
+    const hoopA = new Mesh(hoopGeo, tube); hoopA.rotation.y = PI / 2; hoopA.position.set(-0.7, 0.55, 0);
+    const hoopB = new Mesh(hoopGeo, tube); hoopB.rotation.y = PI / 2; hoopB.position.set(0.15, 0.5, 0); hoopB.scale.set(1, 0.95, 1);
+    const bar = new Mesh(new CylinderGeometry(0.04, 0.04, 0.9, 6), tube); bar.rotation.z = PI / 2 - 0.06; bar.position.set(-0.28, 1.03, 0);
+    // Lights: HDR emissive so bloom gives them a glow.
+    const headMat = new MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff1c8, emissiveIntensity: 3.2 });
+    const tailMat = new MeshStandardMaterial({ color: 0x661010, emissive: 0xff2a1a, emissiveIntensity: 2.2 });
+    const lampGeo = new BoxGeometry(0.06, 0.12, 0.2);
+    const headF = new Mesh(lampGeo, headMat); headF.position.set(1.11, 0.4, 0.34);
+    const headB = new Mesh(lampGeo, headMat); headB.position.set(1.11, 0.4, -0.34);
+    const tail = new Mesh(lampGeo, tailMat); tail.position.set(-1.11, 0.4, 0.34);
+    const exhaust = new Mesh(new CylinderGeometry(0.06, 0.07, 0.4, 8), tube);
+    exhaust.rotation.z = PI / 2; exhaust.position.set(-1.15, 0.18, -0.3);
+    group.add(chassis, hood, stripeF, stripeB, seat, body, helmet, vis, hoopA, hoopB, bar, headF, headB, tail, exhaust);
+  } else {
+    function bodyPart(w: number, h: number, d: number, x: number, y: number, paintPart = paint): Mesh {
+      const mesh = new Mesh(new RoundedBoxGeometry(w, h, d, 2, Math.min(h * 0.4, 0.08)), paintPart);
+      mesh.position.set(x, y, 0);
+      group.add(mesh);
+      return mesh;
+    }
+    if (id === "bike") {
+      bodyPart(1.21, 0.23, 0.34, 0.01, 0.25);
+      bodyPart(0.64, 0.28, 0.38, 0.2, 0.48);
+      bodyPart(0.52, 0.12, 0.31, -0.34, 0.5, dark);
+      bodyPart(0.12, 0.79, 0.16, 0.61, 0.35, tube).rotation.z = 0.30;
+      bodyPart(0.1, 0.1, 0.58, 0.48, 0.72, tube);
+      bodyPart(0.31, 0.39, 0.32, -0.19, 0.71, dark).rotation.z = -0.35;
+      const helmet = new Mesh(new SphereGeometry(0.20, seg(16), seg(12, 4)), helmetMat);
+      helmet.position.set(-0.08, 0.99, 0);
+      group.add(helmet);
+    } else if (id === "truck") {
+      bodyPart(2.45, 0.39, 1.24, 0, 0.32, dark);
+      bodyPart(1.04, 0.80, 1.20, 0.64, 0.78);
+      bodyPart(1.05, 0.25, 0.91, 0.63, 0.96, visor);
+      bodyPart(1.20, 0.67, 1.21, -0.6, 0.72);
+      bodyPart(1.18, 0.09, 1.24, -0.6, 1.06, tube);
+      bodyPart(0.10, 0.25, 1.13, 1.20, 0.54, tube);
+    } else {
+      bodyPart(2.56, 0.24, 1.19, 0, 0.21);
+      bodyPart(1.28, 0.25, 1.07, 0.29, 0.36);
+      bodyPart(0.71, 0.36, 0.77, -0.27, 0.47, visor);
+      bodyPart(0.11, 0.35, 0.11, -1.01, 0.48, tube);
+      bodyPart(0.23, 0.09, 1.12, -1.08, 0.65);
+      bodyPart(0.53, 0.04, 0.18, 0.72, 0.49, stripe);
+    }
+  }
 
   // Wheels: chunky tyre, silver rim, three spokes so the roll is visible.
   const tyreGeo = new TorusGeometry(0.34, 0.13, seg(10, 6), seg(22, 12));
   const rimGeo = new CylinderGeometry(0.25, 0.25, 0.26, seg(16, 8)).rotateX(PI / 2);
   const spokeGeo = new BoxGeometry(0.44, 0.07, 0.04);
-  const axleGeo = new CylinderGeometry(0.05, 0.05, 1.1, 6).rotateX(PI / 2);
+  const axleGeo = new CylinderGeometry(0.05, 0.05, id === "bike" ? 0.26 : 1.1, 6).rotateX(PI / 2);
   const tyreMat = lit({ color: 0x1c1f22, roughness: 0.9 });
   const rimMat = lit({ color: 0xc8ccd0, roughness: 0.25, metalness: 0.9 }, undefined, 1);
   const spokeMat = lit({ color: 0xf2c14e, roughness: 0.4, metalness: 0.3 });
   const wheels: Group[] = [];
-  for (const wx of [0.75, -0.75]) {
+  const wheelbase = id === "buggy" ? 0.75 : id === "bike" ? 0.73 : 0.88;
+  for (const wx of [wheelbase, -wheelbase]) {
     const axle = new Mesh(axleGeo, tube); axle.position.set(wx, 0, 0);
     group.add(axle);
-    for (const wz of [0.55, -0.55]) {
+    for (const wz of id === "bike" ? [0] : [0.55, -0.55]) {
       const w = new Group();
-      const tyre = new Mesh(tyreGeo, tyreMat); tyre.scale.z = 1.9;
+      const tyre = new Mesh(tyreGeo, tyreMat); tyre.scale.z = id === "bike" ? 0.9 : 1.9;
       const rim = new Mesh(rimGeo, rimMat);
       w.add(tyre, rim);
       for (let k = 0; k < 3; k++) {
@@ -813,7 +877,7 @@ export function applyLook(next: Look): void {
     vignette: { amount: 0.2, inner: 0.4, outer: 0.9, scale: [1.1, 1] },
   } : null;
   renderer.antialias = next.antialias;
-  renderer.motionBlur = next.bloom !== null ? { intensity: 0.25, samples: 8, maxPixels: 16, targetFps: 60, camera: false } : null;
+  applyMotionBlur();
   const b = before?.budget, nb = next.budget;
   const assets = !b || before!.detailed !== next.detailed || before!.foliage !== next.foliage || b.material !== nb.material
     || b.trees !== nb.trees || b.treeShadows !== nb.treeShadows || b.segments !== nb.segments || b.tufts !== nb.tufts || b.particles !== nb.particles;
@@ -829,7 +893,15 @@ export function applyLook(next: Look): void {
 function applyBloom(): void {
   renderer.bloom = look && look.bloom !== null ? { strength: 0.42, radius: 0.45, threshold: lightness(theme.ground) > 0.7 ? 2.2 : 0.92, resolution: look.bloom } : null;
 }
-export function setReducedMotion(on: boolean): void { reducedMotion = on; }
+function applyMotionBlur(): void {
+  renderer.motionBlur = look && look.bloom !== null && !reducedMotion
+    ? { intensity: 0.25, samples: 8, maxPixels: 16, targetFps: 60, camera: false } : null;
+}
+export function setReducedMotion(on: boolean): void {
+  if (reducedMotion === on) return;
+  reducedMotion = on;
+  applyMotionBlur();
+}
 /** The title's backdrop: the Meadow sky without a level. */
 export function showSky(): void { unloadLevel(); applyTheme(Content.getTheme("meadow")); applyBloom(); camInit = false; }
 export function setActive(on: boolean): void { renderer.camera = on ? camera : null; }
@@ -883,6 +955,14 @@ function frameLevel(prev: Vehicle, cur: Vehicle, alpha: number, state: State, dt
   lv.vehicle.position.set(x, y - VEHICLE_CLEARANCE + 0.45, 0);
   lv.vehicle.rotation.z = ang;
   for (const w of lv.wheels) w.rotation.z = -x / WHEEL_R;
+  for (const [i, rival] of (state.race?.rivals ?? []).entries()) {
+    const car = rival.vehicle;
+    const model = lv.rivals[i]!;
+    model.group.visible = !rival.terminalReason || rival.terminalReason === "finished";
+    model.group.position.set(car.x, car.y - VEHICLE_CLEARANCE + 0.45, -0.8 - i * 0.6);
+    model.group.rotation.z = car.angle;
+    for (const wheel of model.wheels) wheel.rotation.z = -car.x / WHEEL_R;
+  }
 
   // Cans: hide collected (with a sparkle burst), bob the rest (deterministic phase from index).
   const t = state.tick / Rules.TICK_RATE;
@@ -905,6 +985,11 @@ function frameLevel(prev: Vehicle, cur: Vehicle, alpha: number, state: State, dt
     const hex = i < state.nextCheckpoint ? 0x4ed88a : 0xf2c14e;
     f.mat.color.setHex(hex);
     f.mat.emissive.setHex(hex);
+  });
+  lv.stuntRocks.forEach((rock, i) => {
+    rock.visible = !state.stunts?.hits.includes(i);
+    rock.position.y = terrain.height(rock.position.x) + Rules.stuntRockHeight(state.tick, i);
+    rock.rotation.z = moving ? t + i : 0;
   });
 
   // Dust when grounded and moving; a puff on landing.
