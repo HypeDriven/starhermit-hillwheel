@@ -16,7 +16,7 @@ green flag before the tank runs dry.
 | Genre | Side-on physics hill-climb driving, single player |
 | Players | 1, local; ranked comparison is asynchronous via the Daily |
 | Session length | 25–90 s per run; 5–10 min per sitting |
-| Platforms | The StarHermit engine 1.71.0 (host API 1.70): natively in the StarHermit client and in browsers through the engine's web runtime; desktop (keyboard, mouse, gamepad) and mobile (touch pedals), portrait and landscape |
+| Platforms | The StarHermit engine 1.72.0 (host API 1.71): natively in the StarHermit client and in browsers through the engine's web runtime; desktop (keyboard, mouse, gamepad) and mobile (touch pedals), portrait and landscape |
 | Rendering | `starhermit:scene` (three.js-like scene graph) for the hills; `starhermit:ui` (immediate mode) for every screen and the HUD |
 | Simulation | Fixed 60 Hz integer-quantized step on the runtime's fixed steps, seeded, replayable |
 
@@ -24,7 +24,7 @@ green flag before the tank runs dry.
 
 | Path | Responsibility |
 |---|---|
-| `starhermit.txt` | Manifest: `launch=index.html`, `engine.entry=native/main.ts`, `engine.version=1.71.0`, `engine.minor=70`, capabilities `platform,storage,clipboard`, the `control.*` actions and their `engine.gamepad.*` defaults |
+| `starhermit.txt` | Manifest: `launch=index.html`, `engine.entry=native/main.ts`, `engine.version=1.72.0`, `engine.minor=71`, capabilities `platform,storage,clipboard`, the `control.*` actions and their `engine.gamepad.*` defaults |
 | `index.html`, `starhermit-files.json` | The engine's web loader and file index, written by `npm run package` (`starhermit package --web .`); never edited by hand |
 | `native/main.ts` | Entry: phase machine, fixed-step loop, countdown, input (actions, pedals by touch/mouse, hold or toggle), coaching, undo, achievements, progression, results, leaderboard posting, lifecycle |
 | `native/screens.ts` | Every screen, the HUD, pedal tray, countdown, pause and results panels, toast (`starhermit:ui`) |
@@ -609,9 +609,9 @@ Practice’s Stunt trail includes Ridge and Ravine jumps and moving rock hazards
 
 The track editor shapes six sections and places fuel cans and jumps. A versioned track code preserves the course for import and driving on another device. Editor courses start as Practice runs with undo.
 
-## Engine 1.71.0
+## Engine 1.72.0
 
-Browser play uses the StarHermit 1.71.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.72.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 Browser rendering uses the engine's asynchronous pipeline creation so newly encountered materials do not stall the page. Native play retains the engine's synchronous pipeline behavior.
 
@@ -627,4 +627,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.71.0 (host API minor 70), memory limits are left unset, so they follow the device and the graphics level in play. A level the player picks above what the device recommends does not raise those budgets. File images fit that level's texture cap as they upload. Canvas textures (the checker banner, the can halo and the particle sprite) stay the size they are painted. There is no attract or idle mode, so the HUD and cursor stay up for the whole session.
+On engine 1.72.0 (host API minor 71), memory limits are left unset, so they follow the device and the graphics level in play. A level the player picks above what the device recommends does not raise those budgets. File images fit that level's texture cap as they upload. Canvas textures (the checker banner, the can halo and the particle sprite) stay the size they are painted. There is no attract or idle mode, so the HUD and cursor stay up for the whole session.
